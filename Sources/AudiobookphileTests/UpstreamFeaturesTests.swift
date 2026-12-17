@@ -1247,7 +1247,8 @@ final class UpstreamFeaturesTests: XCTestCase {
         XCTAssertEqual(CatalogSortOption.year.icon, "calendar")
     }
 
-    func testHapticsMasterToggleSetting() throws {
+    @MainActor
+    func testHapticsGlobalToggleSetting() throws {
         var settings = AppSettings()
         XCTAssertTrue(settings.hapticsEnabled)
 
@@ -1310,7 +1311,7 @@ final class UpstreamFeaturesTests: XCTestCase {
             duration: 5400
         )
 
-        let _ = [b1, b2]
+        _ = [b1, b2]
         // Grouping pairs test
         let pairs: [(String, Book)] = [
             ("Science Fiction", b1),

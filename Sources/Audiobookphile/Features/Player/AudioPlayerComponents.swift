@@ -178,4 +178,3 @@ public struct ScaleButtonStyle: ButtonStyle {
             .animation(DesignTokens.Spring.snappy, value: configuration.isPressed)
     }
 }
-

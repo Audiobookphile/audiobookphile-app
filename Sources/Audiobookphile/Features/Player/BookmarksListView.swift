@@ -356,4 +356,3 @@ public struct BookmarksListView: View {
         }
     }
 }
-

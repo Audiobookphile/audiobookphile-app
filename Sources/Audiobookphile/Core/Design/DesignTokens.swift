@@ -115,18 +115,13 @@ public enum DesignTokens {
         public static let card = ShadowToken(radius: 12, y: 5, opacity: 0.25)
         public static let floating = ShadowToken(radius: 20, y: 8, opacity: 0.35)
         public static let modal = ShadowToken(radius: 32, y: 14, opacity: 0.50)
-
-        public struct ShadowToken: Sendable {
-            public let radius: CGFloat
-            public let y: CGFloat
-            public let opacity: Double
-        }
     }
 
     /// Centralized cross-platform tactile haptic feedback.
     public enum Haptics {
         nonisolated(unsafe) public static var isEnabled: Bool = true
 
+        @MainActor
         public static func selection() {
             guard isEnabled else { return }
             #if !SKIP && os(iOS)
@@ -134,6 +129,7 @@ public enum DesignTokens {
             #endif
         }
 
+        @MainActor
         public static func light() {
             guard isEnabled else { return }
             #if !SKIP && os(iOS)
@@ -141,6 +137,7 @@ public enum DesignTokens {
             #endif
         }
 
+        @MainActor
         public static func medium() {
             guard isEnabled else { return }
             #if !SKIP && os(iOS)
@@ -148,6 +145,7 @@ public enum DesignTokens {
             #endif
         }
 
+        @MainActor
         public static func success() {
             guard isEnabled else { return }
             #if !SKIP && os(iOS)
@@ -155,6 +153,7 @@ public enum DesignTokens {
             #endif
         }
 
+        @MainActor
         public static func warning() {
             guard isEnabled else { return }
             #if !SKIP && os(iOS)
@@ -173,5 +172,19 @@ public enum DesignTokens {
         public static let size2xl: CGFloat = 24
         public static let size3xl: CGFloat = 32
         public static let size4xl: CGFloat = 40
+    }
+}
+
+/// Layered-shadow description used by `DesignTokens.Elevation`.
+/// Lives at file scope so the type is nested only one level deep (SwiftLint `nesting`).
+public struct ShadowToken: Sendable {
+    public let radius: CGFloat
+    public let y: CGFloat
+    public let opacity: Double
+
+    public init(radius: CGFloat, y: CGFloat, opacity: Double) {
+        self.radius = radius
+        self.y = y
+        self.opacity = opacity
     }
 }
