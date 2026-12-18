@@ -118,7 +118,12 @@ def main() -> int:
     builds = api_request("GET", f"/builds?filter[app]={app_id}&sort=-uploadedDate&limit=5").get("data", [])
     for b in builds:
         ba = b.get("attributes", {})
-        print(f"  - build {ba.get('version')}: state={ba.get('processingState')}"
+        try:
+            pre = api_request("GET", f"/builds/{b['id']}/preReleaseVersion").get("data") or {}
+            marketing = (pre.get("attributes") or {}).get("version") or "?"
+        except Exception:
+            marketing = "?"
+        print(f"  - build {ba.get('version')}: marketing={marketing} state={ba.get('processingState')}"
               f" expired={ba.get('expired')} uploaded={ba.get('uploadedDate')}")
 
     return 0

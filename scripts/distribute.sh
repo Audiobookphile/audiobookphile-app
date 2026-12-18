@@ -36,13 +36,21 @@ Options:
   --submit                (Production only) Automatically submit for App Store review
 
 Environment Variables:
-  ASC_KEY_ID              App Store Connect API Key ID (10 chars, e.g. 2X9R4HXF34)
-  ASC_ISSUER_ID           App Store Connect Issuer ID (UUID)
+  ASC_KEY_ID              App Store Connect API Key ID (10 chars, e.g. 2X9R4HXF34) — required
+  ASC_ISSUER_ID           App Store Connect Issuer ID (UUID) — required
   ASC_KEY_PATH            Path to AuthKey_<KEY_ID>.p8 (or placed in ~/.appstoreconnect/private_keys/)
+  BUILD_NUMBER            Optional build number override (default: next App Store Connect build)
+  DEVELOPMENT_TEAM        Optional Apple team ID override (default: DCKVD6LKYV)
+
+The marketing version always comes from the repo-root VERSION file; the archive
+and IPA are verified against it before upload.
+
+Note: App Store Connect uploads for main are owned by Xcode Cloud. Use these
+commands for manual TestFlight / production releases only.
 
 Examples:
   ./scripts/distribute.sh all-testflight --whats-new "Bug fixes and audio improvements"
-  ./scripts/distribute.sh all-production --version-string 1.0.1 --submit
+  ./scripts/distribute.sh all-production --submit-review
 EOF
 }
 
@@ -60,9 +68,10 @@ if [ "$COMMAND" = "help" ] || [ "$COMMAND" = "--help" ] || [ "$COMMAND" = "-h" ]
   exit 0
 fi
 
-# ── 1. Validate Environment with Project Defaults ──
-export ASC_KEY_ID="${ASC_KEY_ID:-3B28BL42D3}"
-export ASC_ISSUER_ID="${ASC_ISSUER_ID:-69a6de8f-c4a2-47e3-e053-5b8c7c11a4d1}"
+# ── 1. Validate Environment ──
+: "${ASC_KEY_ID:?Set ASC_KEY_ID to your App Store Connect API key ID}"
+: "${ASC_ISSUER_ID:?Set ASC_ISSUER_ID to your App Store Connect issuer ID}"
+export ASC_KEY_ID ASC_ISSUER_ID
 export DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-DCKVD6LKYV}"
 
 if [ -z "${ASC_KEY_PATH:-}" ]; then
@@ -97,6 +106,63 @@ EXPORT_OPTIONS="$APP_DIR/exportOptions-appstore.plist"
 
 
 BUILD_NUMBER="${BUILD_NUMBER:-}"
+get_version() {
+  if [ ! -f "$APP_DIR/VERSION" ]; then
+    echo "❌ Error: VERSION file not found at $APP_DIR/VERSION." >&2
+    exit 1
+  fi
+  local version
+  version="$(tr -d '[:space:]' < "$APP_DIR/VERSION")"
+  if [ -z "$version" ]; then
+    echo "❌ Error: VERSION file at $APP_DIR/VERSION is empty." >&2
+    exit 1
+  fi
+  printf '%s\n' "$version"
+}
+
+plist_value() {
+  /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true
+}
+
+assert_plist_matches_version() {
+  local plist="$1" label="$2" actual_version actual_build expected_version
+  expected_version="$(get_version)"
+  actual_version="$(plist_value "$plist" CFBundleShortVersionString)"
+  actual_build="$(plist_value "$plist" CFBundleVersion)"
+  if [ "$actual_version" != "$expected_version" ]; then
+    echo "❌ Error: $label marketing version '$actual_version' does not match VERSION '$expected_version'" >&2
+    exit 1
+  fi
+  if [ -n "$BUILD_NUMBER" ] && [ "$actual_build" != "$BUILD_NUMBER" ]; then
+    echo "❌ Error: $label build number '$actual_build' does not match expected '$BUILD_NUMBER'" >&2
+    exit 1
+  fi
+  echo "✅ $label version validated: $actual_version ($actual_build)"
+}
+
+assert_archive_metadata() {
+  local app_plist
+  app_plist="$(find "$ARCHIVE_PATH/Products/Applications" -maxdepth 2 -path "*.app/Info.plist" -type f 2>/dev/null | head -1 || true)"
+  if [ -z "$app_plist" ]; then
+    echo "❌ Error: Could not find the app Info.plist in $ARCHIVE_PATH" >&2
+    exit 1
+  fi
+  assert_plist_matches_version "$app_plist" "Archive"
+}
+
+assert_ipa_metadata() {
+  local entry tmp_plist
+  entry="$(unzip -Z1 "$IPA_PATH" 2>/dev/null | grep -E '^Payload/[^/]+\.app/Info\.plist$' | head -1 || true)"
+  if [ -z "$entry" ]; then
+    echo "❌ Error: Could not find the app Info.plist inside $IPA_PATH" >&2
+    exit 1
+  fi
+  tmp_plist="$(mktemp)"
+  unzip -p "$IPA_PATH" "$entry" > "$tmp_plist"
+  assert_plist_matches_version "$tmp_plist" "IPA"
+  rm -f "$tmp_plist"
+}
+
 get_build_number() {
   if [ -z "$BUILD_NUMBER" ]; then
     BUILD_NUMBER=$(python3 "$SCRIPT_DIR/distribute.py" next-build-number 2>/dev/null || echo "1")
@@ -109,7 +175,9 @@ cmd_archive() {
   mkdir -p "$BUILD_DIR"
 
   BUILD_NUMBER=$(get_build_number)
-  echo "  Target build number: $BUILD_NUMBER"
+  local target_version
+  target_version="$(get_version)"
+  echo "  Target version: $target_version (build $BUILD_NUMBER)"
 
   xcodebuild archive \
     -workspace "$WORKSPACE" \
@@ -122,12 +190,13 @@ cmd_archive() {
     -authenticationKeyID "$ASC_KEY_ID" \
     -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
     DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-DCKVD6LKYV}" \
-    MARKETING_VERSION="${MARKETING_VERSION:-1.0}" \
+    MARKETING_VERSION="$target_version" \
     CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
     CODE_SIGNING_ALLOWED=NO \
     SKIP_ZERO=true \
     -skipPackagePluginValidation \
     -skipMacroValidation
+  assert_archive_metadata
   echo "✅ Archive created at $ARCHIVE_PATH"
 }
 
@@ -148,6 +217,7 @@ cmd_export() {
   if [ -n "$ACTUAL_IPA" ]; then
     IPA_PATH="$ACTUAL_IPA"
   fi
+  assert_ipa_metadata
   echo "✅ Export complete: $IPA_PATH"
 }
 
@@ -162,6 +232,7 @@ cmd_upload() {
     echo "❌ Error: IPA not found at $IPA_PATH. Run './scripts/distribute.sh export' first."
     exit 1
   fi
+  assert_ipa_metadata
 
   export API_PRIVATE_KEYS_DIR="${API_PRIVATE_KEYS_DIR:-$HOME/.appstoreconnect/private_keys}"
 
@@ -213,7 +284,7 @@ case "$COMMAND" in
     cmd_archive
     cmd_export
     cmd_upload
-    python3 "$SCRIPT_DIR/distribute.py" production --build-version "$BUILD_NUMBER" "$@"
+    python3 "$SCRIPT_DIR/distribute.py" production --build-version "$BUILD_NUMBER" --version-string "$(get_version)" "$@"
     ;;
   help|--help|-h)
     show_help
