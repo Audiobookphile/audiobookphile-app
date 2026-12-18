@@ -221,6 +221,52 @@ cmd_export() {
   echo "✅ Export complete: $IPA_PATH"
 }
 
+resign_ipa() {
+  # Xcode's exporter leaves SwiftPM-embedded frameworks alone when it believes
+  # they are already signed ("isAdHocSigned='1'"), and App Store validation then
+  # rejects the upload with 90035 "Invalid Signature" naming the embedded
+  # framework (Sentry.framework/Sentry, 2026-12-18). Re-sign every embedded
+  # framework and the app with the distribution identity and a secure timestamp
+  # before validating, which is what validation actually requires.
+  local identity tmp app
+  identity="${RESIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
+    | awk -F'"' '/Apple Distribution/{print $2; exit}')}"
+  if [ -z "$identity" ]; then
+    echo "  ℹ️ No Apple Distribution identity in the keychain — leaving the IPA signature as exported."
+    return 0
+  fi
+
+  tmp="$(mktemp -d)"
+  unzip -q "$IPA_PATH" -d "$tmp"
+  app="$(find "$tmp/Payload" -maxdepth 1 -name "*.app" -type d | head -1)"
+  if [ -z "$app" ]; then
+    echo "  ⚠️ No Payload/*.app in $IPA_PATH — skipping re-sign."
+    rm -rf "$tmp"; return 0
+  fi
+
+  find "$app" -name "*.framework" -maxdepth 3 -type d -print0 2>/dev/null \
+    | while IFS= read -r -d '' fw; do
+        codesign --force --timestamp --sign "$identity" "$fw" >/dev/null 2>&1 \
+          && echo "  🔏 re-signed $(basename "$fw")" \
+          || echo "  ⚠️ could not re-sign $(basename "$fw")"
+      done
+  find "$app" -name "*.dylib" -maxdepth 3 -type f -print0 2>/dev/null \
+    | while IFS= read -r -d '' lib; do
+        codesign --force --timestamp --sign "$identity" "$lib" >/dev/null 2>&1 || true
+      done
+
+  codesign --force --timestamp --preserve-metadata=entitlements,requirements,flags \
+    --sign "$identity" "$app" >/dev/null 2>&1 || { echo "  ⚠️ could not re-sign the app bundle"; rm -rf "$tmp"; return 0; }
+  echo "  🔏 re-signed $(basename "$app")"
+
+  codesign --verify --deep --strict "$app" || { echo "  ⚠️ re-signed bundle fails verification"; rm -rf "$tmp"; return 0; }
+
+  rm -f "$IPA_PATH"
+  ( cd "$tmp" && zip -qry "$IPA_PATH" Payload )
+  rm -rf "$tmp"
+  echo "  ✅ IPA re-signed with '$identity'"
+}
+
 cmd_upload() {
   echo "🚀 Step 3: Validating and uploading IPA to App Store Connect..."
   ACTUAL_IPA=$(find "$IPA_DIR" -name "*.ipa" -type f 2>/dev/null | head -1)
@@ -232,6 +278,8 @@ cmd_upload() {
     echo "❌ Error: IPA not found at $IPA_PATH. Run './scripts/distribute.sh export' first."
     exit 1
   fi
+  assert_ipa_metadata
+  resign_ipa
   assert_ipa_metadata
 
   export API_PRIVATE_KEYS_DIR="${API_PRIVATE_KEYS_DIR:-$HOME/.appstoreconnect/private_keys}"
