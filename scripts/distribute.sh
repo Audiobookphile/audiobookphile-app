@@ -244,6 +244,30 @@ resign_ipa() {
     rm -rf "$tmp"; return 0
   fi
 
+  # Drop vestigial frameworks first. Xcode 27 merges the SwiftPM sentry-cocoa
+  # code straight into Audiobookphile.framework (5339 Sentry symbols there), yet
+  # still embeds a 49 KB Sentry.framework/Sentry stub with zero exported symbols
+  # that nothing links against. App Store validation rejects the whole upload
+  # (90035) because of that stub. Only remove frameworks that export nothing AND
+  # are not referenced by any @rpath load command, so a real dependency can
+  # never be dropped.
+  local fw name bin refs
+  while IFS= read -r -d '' fw; do
+    name="$(basename "$fw" .framework)"
+    bin="$fw/$name"
+    [ -f "$bin" ] || continue
+    if [ "$(nm -gU "$bin" 2>/dev/null | wc -l | tr -d ' ')" -gt 0 ]; then
+      continue
+    fi
+    refs="$(find "$app" -type f -perm -u+x -maxdepth 4 2>/dev/null \
+      | grep -v "^$fw/" \
+      | while IFS= read -r f; do otool -L "$f" 2>/dev/null | grep -q "/$name.framework/" && echo hit; done | head -1)"
+    if [ -z "$refs" ]; then
+      rm -rf "$fw"
+      echo "  🗑️ removed vestigial $(basename "$fw") (no exported symbols, no loader reference)"
+    fi
+  done < <(find "$app" -maxdepth 3 -name "*.framework" -type d -print0 2>/dev/null)
+
   find "$app" -name "*.framework" -maxdepth 3 -type d -print0 2>/dev/null \
     | while IFS= read -r -d '' fw; do
         codesign --force --timestamp --sign "$identity" "$fw" >/dev/null 2>&1 \
