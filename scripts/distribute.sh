@@ -243,6 +243,13 @@ resign_ipa() {
     rm -rf "$tmp"; return 0
   fi
 
+  # A throwaway keychain created by CI is unlocked but not the default, so
+  # codesign cannot reach the private key. Point the default at it when known.
+  if [ -n "${KEYCHAIN_PATH:-}" ] && [ -e "$KEYCHAIN_PATH" ]; then
+    [ -n "${KEYCHAIN_PASSWORD:-}" ] && security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" 2>/dev/null || true
+    security default-keychain -d user -s "$KEYCHAIN_PATH" 2>/dev/null || true
+  fi
+
   identity="${RESIGN_IDENTITY:-}"
   if [ -z "$identity" ]; then
     # `security find-identity -v` only lists identities the keychain deems fully
@@ -278,19 +285,24 @@ resign_ipa() {
     fi
   done < <(find "$app" -maxdepth 3 -name "*.framework" -type d -print0 2>/dev/null)
 
+  local sign_err=""
   while IFS= read -r -d '' fw; do
-    codesign --force --timestamp --sign "$identity" "$fw" >/dev/null 2>&1 \
-      && echo "  🔏 re-signed $(basename "$fw")" \
-      || echo "  ⚠️ could not re-sign $(basename "$fw")"
+    if sign_err="$(codesign --force --timestamp --sign "$identity" "$fw" 2>&1)"; then
+      echo "  🔏 re-signed $(basename "$fw")"
+    else
+      echo "  ⚠️ could not re-sign $(basename "$fw"): $(printf '%s' "$sign_err" | head -1)"
+    fi
   done < <(find "$app" -maxdepth 3 -name "*.framework" -type d -print0 2>/dev/null)
 
   while IFS= read -r -d '' bin; do
     codesign --force --timestamp --sign "$identity" "$bin" >/dev/null 2>&1 || true
   done < <(find "$app" -maxdepth 3 -name "*.dylib" -type f -print0 2>/dev/null)
 
-  codesign --force --timestamp --preserve-metadata=entitlements,requirements,flags \
-    --sign "$identity" "$app" >/dev/null 2>&1 \
-    || { echo "  ⚠️ could not re-sign the app bundle — leaving the IPA as exported."; rm -rf "$tmp"; return 0; }
+  if ! sign_err="$(codesign --force --timestamp --preserve-metadata=entitlements,requirements,flags \
+      --sign "$identity" "$app" 2>&1)"; then
+    echo "  ⚠️ could not re-sign the app bundle ($(printf '%s' "$sign_err" | head -1)) — leaving the IPA as exported."
+    rm -rf "$tmp"; return 0
+  fi
   echo "  🔏 re-signed $(basename "$app")"
 
   codesign --verify --deep --strict "$app" \
