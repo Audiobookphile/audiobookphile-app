@@ -38,7 +38,7 @@ def main() -> int:
     show("App Store Versions (all platforms, newest first)")
     versions = api_request(
         "GET",
-        f"/apps/{app_id}/appStoreVersions?limit=20&sort=-createdDate",
+        f"/apps/{app_id}/appStoreVersions?limit=20",
     ).get("data", [])
     if not versions:
         print("  (none — the app has never had an App Store version)")
