@@ -255,12 +255,14 @@ prune_vestigial_frameworks() {
 }
 
 resign_ipa() {
-  # Optional belt-and-braces pass: if a usable distribution identity is
-  # reachable, re-sign the embedded frameworks and the app with a secure
-  # timestamp. When it is not (a throwaway CI keychain without the WWDR
-  # intermediate yields "no identity found"), leave the exporter's signatures
-  # untouched — they are valid, and re-zipping a half-signed bundle would break
-  # its seal.
+  # Best-effort only, and deliberately isolated from `set -e`: a re-sign that
+  # cannot be done must leave the exported IPA exactly as it is. (CI's throwaway
+  # keychain has no WWDR intermediate, so codesign reports "no identity found"
+  # for the distribution identity.) The stub pruning that App Store validation
+  # actually needs already happened on the archive, before export.
+  (
+  set +e
+  echo "  ℹ️ checking whether the embedded frameworks can be re-signed"
   local identity tmp app fw out
   identity="${RESIGN_IDENTITY:-}"
   if [ -z "$identity" ]; then
@@ -311,6 +313,8 @@ resign_ipa() {
   ( cd "$tmp" && zip -qry "$IPA_PATH" Payload )
   rm -rf "$tmp"
   echo "  ✅ IPA re-signed with '$identity'"
+  )
+  return 0
 }
 
 cmd_upload() {
