@@ -86,6 +86,33 @@ def main() -> int:
         if notes:
             print("      notes: " + notes.replace("\n", "\n      "))
 
+    # --- Store listing readiness for the newest version --------------------
+    show("Store listing per version (localizations, screenshots, build)")
+    for v in versions[:3]:
+        a = v.get("attributes", {})
+        locs = api_request("GET", f"/appStoreVersions/{v['id']}/appStoreVersionLocalizations?limit=20").get("data", [])
+        print(f"  - {a.get('versionString')}: created={a.get('createdDate')} "
+              f"downloadable={a.get('isDownloadable')} localizations={len(locs)}")
+        for loc in locs:
+            la = loc.get("attributes", {})
+            sets = api_request("GET", f"/appStoreVersionLocalizations/{loc['id']}/appScreenshotSets?limit=20").get("data", [])
+            shots = []
+            for st in sets:
+                sa = st.get("attributes", {})
+                count = api_request("GET", f"/appScreenshotSets/{st['id']}/appScreenshots?limit=50").get("data", [])
+                shots.append(f"{sa.get('screenshotDisplayType')}={len(count)}")
+            print(f"      {la.get('locale')}: screenshots[{', '.join(shots) or 'none'}] "
+                  f"desc={len(la.get('description') or '')}ch keywords={len(la.get('keywords') or '')}ch")
+        try:
+            build_rel = api_request("GET", f"/appStoreVersions/{v['id']}/build").get("data")
+            if build_rel:
+                print(f"      attached build: {build_rel.get('attributes', {}).get('version')} "
+                      f"state={build_rel.get('attributes', {}).get('processingState')}")
+            else:
+                print("      attached build: NONE")
+        except Exception as exc:
+            print(f"      attached build: (unavailable: {exc})")
+
     # --- Builds on the newest version --------------------------------------
     show("Latest builds")
     builds = api_request("GET", f"/builds?filter[app]={app_id}&sort=-uploadedDate&limit=5").get("data", [])
