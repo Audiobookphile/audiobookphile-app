@@ -267,9 +267,11 @@ resign_ipa() {
     if [ "$(nm -gU "$bin" 2>/dev/null | wc -l | tr -d ' ')" -gt 0 ]; then
       continue
     fi
+    # `|| true` because pipefail turns grep's "no match" (exit 1) into a failed
+    # assignment, which would abort this script under `set -e`.
     refs="$(find "$app" -type f -perm -u+x -maxdepth 4 2>/dev/null \
       | grep -v "^$fw/" \
-      | while IFS= read -r f; do otool -L "$f" 2>/dev/null | grep -q "/$name.framework/" && echo hit; done | head -1)"
+      | while IFS= read -r f; do otool -L "$f" 2>/dev/null | grep -q "/$name.framework/" && echo hit; done | head -1 || true)"
     if [ -z "$refs" ]; then
       rm -rf "$fw"
       echo "  🗑️ removed vestigial $(basename "$fw") (no exported symbols, no loader reference)"
