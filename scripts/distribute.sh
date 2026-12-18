@@ -223,35 +223,43 @@ cmd_export() {
 
 resign_ipa() {
   # Xcode's exporter leaves SwiftPM-embedded frameworks alone when it believes
-  # they are already signed ("isAdHocSigned='1'"), and App Store validation then
-  # rejects the upload with 90035 "Invalid Signature" naming the embedded
-  # framework (Sentry.framework/Sentry, 2026-12-18). Re-sign every embedded
-  # framework and the app with the distribution identity and a secure timestamp
-  # before validating, which is what validation actually requires.
-  local identity tmp app
-  identity="${RESIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
-    | awk -F'"' '/Apple Distribution/{print $2; exit}')}"
-  if [ -z "$identity" ]; then
-    echo "  ℹ️ No Apple Distribution identity in the keychain — leaving the IPA signature as exported."
-    return 0
-  fi
-
+  # they are already signed (Packaging.log: isAdHocSigned='1',
+  # signingCertificate='(null)'), and the payload it ships contains vestigial
+  # stub frameworks: Xcode 27 merges sentry-cocoa into Audiobookphile.framework
+  # (5339 Sentry symbols there, nothing links @rpath/Sentry.framework) yet still
+  # embeds a 49 KB Sentry stub with zero exported symbols. App Store validation
+  # rejects the upload with 90035 because of it.
+  #
+  # So: drop stubs nothing loads, then re-sign every remaining framework, dylib
+  # and the app with the distribution identity and a secure timestamp, and
+  # re-zip. Only frameworks that export nothing AND are named by no loader
+  # command are removed, so a real dependency can never be dropped.
+  local identity tmp app fw name bin refs
   tmp="$(mktemp -d)"
   unzip -q "$IPA_PATH" -d "$tmp"
-  app="$(find "$tmp/Payload" -maxdepth 1 -name "*.app" -type d | head -1)"
+  app="$(find "$tmp/Payload" -maxdepth 1 -name "*.app" -type d 2>/dev/null | head -1)"
   if [ -z "$app" ]; then
-    echo "  ⚠️ No Payload/*.app in $IPA_PATH — skipping re-sign."
+    echo "  ⚠️ No Payload/*.app in $IPA_PATH — leaving the IPA as exported."
     rm -rf "$tmp"; return 0
   fi
 
-  # Drop vestigial frameworks first. Xcode 27 merges the SwiftPM sentry-cocoa
-  # code straight into Audiobookphile.framework (5339 Sentry symbols there), yet
-  # still embeds a 49 KB Sentry.framework/Sentry stub with zero exported symbols
-  # that nothing links against. App Store validation rejects the whole upload
-  # (90035) because of that stub. Only remove frameworks that export nothing AND
-  # are not referenced by any @rpath load command, so a real dependency can
-  # never be dropped.
-  local fw name bin refs
+  identity="${RESIGN_IDENTITY:-}"
+  if [ -z "$identity" ]; then
+    # `security find-identity -v` only lists identities the keychain deems fully
+    # valid, and CI imports the distribution certificate into a throwaway
+    # keychain without the WWDR intermediate, so it is not listed there. The
+    # exported app is already signed by the right identity — read it from there.
+    identity="$(codesign -dvv "$app" 2>&1 | awk -F'Authority=' '/Authority=/{print $2; exit}')"
+  fi
+  if [ -z "$identity" ]; then
+    identity="$(security find-identity -p codesigning 2>/dev/null | awk -F'"' '/Apple Distribution/{print $2; exit}')"
+  fi
+  if [ -z "$identity" ]; then
+    echo "  ℹ️ No signing identity available — leaving the IPA signature as exported."
+    rm -rf "$tmp"; return 0
+  fi
+  echo "  🔑 signing with: $identity"
+
   while IFS= read -r -d '' fw; do
     name="$(basename "$fw" .framework)"
     bin="$fw/$name"
@@ -268,27 +276,28 @@ resign_ipa() {
     fi
   done < <(find "$app" -maxdepth 3 -name "*.framework" -type d -print0 2>/dev/null)
 
-  find "$app" -name "*.framework" -maxdepth 3 -type d -print0 2>/dev/null \
-    | while IFS= read -r -d '' fw; do
-        codesign --force --timestamp --sign "$identity" "$fw" >/dev/null 2>&1 \
-          && echo "  🔏 re-signed $(basename "$fw")" \
-          || echo "  ⚠️ could not re-sign $(basename "$fw")"
-      done
-  find "$app" -name "*.dylib" -maxdepth 3 -type f -print0 2>/dev/null \
-    | while IFS= read -r -d '' lib; do
-        codesign --force --timestamp --sign "$identity" "$lib" >/dev/null 2>&1 || true
-      done
+  while IFS= read -r -d '' fw; do
+    codesign --force --timestamp --sign "$identity" "$fw" >/dev/null 2>&1 \
+      && echo "  🔏 re-signed $(basename "$fw")" \
+      || echo "  ⚠️ could not re-sign $(basename "$fw")"
+  done < <(find "$app" -maxdepth 3 -name "*.framework" -type d -print0 2>/dev/null)
+
+  while IFS= read -r -d '' bin; do
+    codesign --force --timestamp --sign "$identity" "$bin" >/dev/null 2>&1 || true
+  done < <(find "$app" -maxdepth 3 -name "*.dylib" -type f -print0 2>/dev/null)
 
   codesign --force --timestamp --preserve-metadata=entitlements,requirements,flags \
-    --sign "$identity" "$app" >/dev/null 2>&1 || { echo "  ⚠️ could not re-sign the app bundle"; rm -rf "$tmp"; return 0; }
+    --sign "$identity" "$app" >/dev/null 2>&1 \
+    || { echo "  ⚠️ could not re-sign the app bundle — leaving the IPA as exported."; rm -rf "$tmp"; return 0; }
   echo "  🔏 re-signed $(basename "$app")"
 
-  codesign --verify --deep --strict "$app" || { echo "  ⚠️ re-signed bundle fails verification"; rm -rf "$tmp"; return 0; }
+  codesign --verify --deep --strict "$app" \
+    || { echo "  ⚠️ re-signed bundle fails verification — leaving the IPA as exported."; rm -rf "$tmp"; return 0; }
 
   rm -f "$IPA_PATH"
   ( cd "$tmp" && zip -qry "$IPA_PATH" Payload )
   rm -rf "$tmp"
-  echo "  ✅ IPA re-signed with '$identity'"
+  echo "  ✅ IPA re-signed and re-zipped"
 }
 
 cmd_upload() {
