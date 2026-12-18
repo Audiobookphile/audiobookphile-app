@@ -110,14 +110,33 @@ def main() -> int:
         return 0
 
     if not version:
-        created = api_request("POST", "/appStoreVersions", {
-            "data": {
-                "type": "appStoreVersions",
-                "attributes": {"platform": PLATFORM, "versionString": wanted},
-                "relationships": {"app": {"data": {"type": "apps", "id": app_id}}},
-            }
-        })["data"]
-        version = created
+        def create_version():
+            return api_request("POST", "/appStoreVersions", {
+                "data": {
+                    "type": "appStoreVersions",
+                    "attributes": {"platform": PLATFORM, "versionString": wanted},
+                    "relationships": {"app": {"data": {"type": "apps", "id": app_id}}},
+                }
+            })["data"]
+
+        try:
+            version = create_version()
+        except Exception:
+            # A rejected version leaves an open review submission behind, and
+            # App Store Connect refuses to create a new version while it is
+            # unresolved ("You cannot create a new version of the App in the
+            # current state"). Clear it, then retry once.
+            print("Creation blocked by an open review submission — cancelling it.")
+            subs = api_request("GET", f"/reviewSubmissions?filter[app]={app_id}&limit=20").get("data", [])
+            for sub in subs:
+                state = sub.get("attributes", {}).get("state")
+                if state in ("UNRESOLVED_ISSUES", "WAITING_FOR_REVIEW", "IN_REVIEW", "READY_FOR_REVIEW"):
+                    api_request("PATCH", f"/reviewSubmissions/{sub['id']}", {
+                        "data": {"type": "reviewSubmissions", "id": sub["id"],
+                                 "attributes": {"canceled": True}}
+                    })
+                    print(f"  ↩️ cancelled submission {sub['id']} (was {state})")
+            version = create_version()
         print(f"✅ Created App Store version {wanted} (id {version['id']})")
 
     api_request("PATCH", f"/appStoreVersions/{version['id']}/relationships/build", {
