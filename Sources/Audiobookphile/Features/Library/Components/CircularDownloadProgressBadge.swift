@@ -12,6 +12,28 @@ public struct CircularDownloadProgressBadge: View {
         self.onTap = onTap
     }
 
+    /// Spoken description; the badge is otherwise a pure shape/colour signal.
+    private var statusLabel: String {
+        switch status {
+        case .pending: return "Waiting to download"
+        case .downloading: return "Downloading"
+        case .paused: return "Download paused"
+        case .completed, .none: return "Downloaded"
+        case .failed: return "Download failed"
+        }
+    }
+
+    private var statusValue: String? {
+        guard status == .downloading else { return nil }
+        return "\(Int((max(0, min(1, progress)) * 100).rounded())) percent"
+    }
+
+    /// Reduce Motion and Differentiate Without Colour both need the ring to stay
+    /// legible: the track gets more contrast so the badge does not rely on hue.
+    private var trackOpacity: Double {
+        0.15 + (AccessibilitySettings.policy.differentiateWithoutColor ? 0.3 : 0)
+    }
+
     public var body: some View {
         Group {
             if let onTap = onTap {
@@ -22,8 +44,15 @@ public struct CircularDownloadProgressBadge: View {
                     badgeContent
                 }
                 .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(statusLabel)
+                .accessibilityValue(statusValue ?? "")
+                .accessibilityHint("Double tap to change the download")
             } else {
                 badgeContent
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(statusLabel)
+                    .accessibilityValue(statusValue ?? "")
             }
         }
     }
@@ -55,7 +84,7 @@ public struct CircularDownloadProgressBadge: View {
                     ZStack {
                         // Background track
                         Circle()
-                            .stroke(DesignTokens.Color.foreground.opacity(0.15), lineWidth: 2.5)
+                            .stroke(DesignTokens.Color.foreground.opacity(trackOpacity), lineWidth: 2.5)
 
                         // Progress Arc Fill (Apple Podcasts / Spotify style)
                         Circle()

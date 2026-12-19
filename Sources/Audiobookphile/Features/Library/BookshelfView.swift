@@ -252,6 +252,7 @@ public struct BookshelfView: View {
             Image(systemName: "line.3.horizontal.decrease.circle")
         }
         .tint(.primary)
+        .accessibilityLabel("Sort books")
     }
 
     private func changeSort(to option: BookshelfSortOption) {

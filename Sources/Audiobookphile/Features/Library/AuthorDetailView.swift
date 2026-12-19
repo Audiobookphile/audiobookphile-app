@@ -261,6 +261,7 @@ public struct AuthorDetailView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Clear filter")
                     }
                 }
                 .padding(.horizontal, 12)

@@ -61,6 +61,8 @@ public struct BookActionRow: View {
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
                 .disabled(true)
+                .accessibilityLabel("Audio files missing")
+                .accessibilityHint("This book cannot be played until its files are restored")
             } else if let download = downloadService.downloads.first(where: { $0.libraryItemId == detailed.id }) {
                 switch download.status {
                 case .pending:
@@ -158,6 +160,8 @@ public struct BookActionRow: View {
                         .background(DesignTokens.Color.surface.opacity(0.1))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
+                .accessibilityLabel("Download book")
+                .accessibilityHint("Saves the audio for offline listening")
             }
 
             // Podcast RSS Feed Button

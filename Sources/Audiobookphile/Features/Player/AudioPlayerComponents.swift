@@ -62,13 +62,19 @@ public struct GlassIconButton: View {
         self.action = action
     }
 
+    /// Grows the glyph (not the hit target) for readers using the accessibility
+    /// text sizes, so the transport row stays readable without reflowing.
+    private var resolvedIconSize: CGFloat {
+        size.iconSize * (AccessibilitySettings.policy.isAccessibilityTextSize ? 1.25 : 1)
+    }
+
     public var body: some View {
         Button {
             DesignTokens.Haptics.light()
             action()
         } label: {
             Image(systemName: icon)
-                .font(.system(size: size.iconSize, weight: .semibold))
+                .font(.system(size: resolvedIconSize, weight: .semibold))
                 .symbolVariant(fill ? .fill : .none)
                 .foregroundStyle(color)
                 .frame(width: size.frameSize, height: size.frameSize)
