@@ -177,8 +177,10 @@ public struct StatsDashboardView: View {
                     .foregroundStyle(.primary)
 
                 let topItems = Array(stats.longestItems.prefix(5))
-                ForEach(0..<topItems.count, id: \.self) { idx in
-                    let item = topItems[idx]
+                // Identify rows by the item, not by index: ranking by duration
+                // reorders whenever a book's progress changes, and index ids make
+                // SwiftUI reuse the wrong row.
+                ForEach(Array(topItems.enumerated()), id: \.element.id) { idx, item in
                     let rank = String(idx + 1)
                     HStack(spacing: 12) {
                         Text(rank)
