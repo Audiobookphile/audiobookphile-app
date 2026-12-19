@@ -38,8 +38,11 @@ public struct GlassCard<Content: View>: View {
     }
 
     public var body: some View {
+        // At the accessibility Dynamic Type sizes a fixed card padding makes
+        // wrapped titles collide with the rim highlight, so the resolved policy
+        // adds breathing room rather than letting the text clip.
         content
-            .padding(padding)
+            .padding(padding + AccessibilitySettings.policy.cardPaddingBonus)
             .background {
                 ZStack {
                     // Frosted physical material
