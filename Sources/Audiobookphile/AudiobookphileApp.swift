@@ -28,6 +28,7 @@ public struct AudiobookphileRootView: View {
             .environment(audioPlayer)
             .environment(playerCoordinator)
             .environment(telemetry)
+            .adoptingSystemAccessibilityPreferences()
             .task {
                 logger.info(
                     "Skip app logs are viewable in the Xcode console for iOS; Android logs via Studio/adb logcat"
@@ -73,9 +74,8 @@ public final class AudiobookphileAppDelegate: Sendable {
                 #else
                 options.environment = "production"
                 #endif
-                // Enable session replay for iOS (10% sample rate)
-                options.sessionReplay.sessionSampleRate = 0.1
-                options.sessionReplay.onErrorSampleRate = 1.0
+                // Session replay is intentionally NOT enabled: the privacy policy
+                // and App Privacy answers only cover crash/error diagnostics.
             }
             logger.debug("SentrySDK started with valid DSN")
         } else if !sentryDSN.isEmpty {

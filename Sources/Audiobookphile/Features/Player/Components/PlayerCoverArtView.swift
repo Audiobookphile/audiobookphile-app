@@ -163,7 +163,7 @@ public struct PlayerCoverArtView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 5)
         .background(Color.black.opacity(0.75))
-        .foregroundColor(.white)
+        .foregroundStyle(.white)
         .clipShape(Capsule())
     }
 

@@ -711,10 +711,8 @@ public struct StatsView: View {
     private func calculateWeeklyActivity(sessions: [PlaybackSessionRow]) -> [DayActivity] {
         let calendar = Calendar.current
         let today = Date()
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        let dayFormatter = DateFormatter()
-        dayFormatter.dateFormat = "E"
+        let formatter = Formatters.isoDay
+        let dayFormatter = Formatters.weekdayShort
 
         var minutesByDate: [String: Int] = [:]
         for session in sessions {
@@ -779,8 +777,7 @@ public struct StatsView: View {
     private var fallbackUserStats: UserStatsData {
         let calendar = Calendar.current
         let today = Date()
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
+        let formatter = Formatters.isoDay
 
         let sessions = (0..<7).map { dayOffset -> PlaybackSessionRow in
             let date = calendar.date(byAdding: .day, value: -dayOffset, to: today) ?? today

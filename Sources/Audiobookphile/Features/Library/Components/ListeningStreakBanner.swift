@@ -127,7 +127,7 @@ public struct ListeningStreakBanner: View {
         }
         .buttonStyle(.plain)
         .onAppear {
-            withAnimation(.easeInOut(duration: 1.8).repeatForever(autoreverses: true)) {
+            withAnimation(AccessibilitySettings.ambient(.easeInOut(duration: 1.8).repeatForever(autoreverses: true))) {
                 isPulsing = true
             }
         }

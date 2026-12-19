@@ -120,7 +120,7 @@ public struct ConnectView: View {
             if let p = appState.pendingPassword, !p.isEmpty {
                 password = p
             }
-            withAnimation(.easeInOut(duration: 2).repeatForever(autoreverses: true)) {
+            withAnimation(AccessibilitySettings.ambient(.easeInOut(duration: 2).repeatForever(autoreverses: true))) {
                 isAnimating = true
             }
             withAnimation(.spring(response: 0.8, dampingFraction: 0.7)) {

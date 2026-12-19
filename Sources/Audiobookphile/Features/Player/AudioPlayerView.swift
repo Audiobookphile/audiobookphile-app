@@ -292,7 +292,7 @@ public struct AudioPlayerView: View {
         }
         .ignoresSafeArea()
         .onAppear {
-            withAnimation(.easeInOut(duration: 15).repeatForever(autoreverses: true)) {
+            withAnimation(AccessibilitySettings.ambient(.easeInOut(duration: 15).repeatForever(autoreverses: true))) {
                 isAnimatingBackground = true
             }
         }

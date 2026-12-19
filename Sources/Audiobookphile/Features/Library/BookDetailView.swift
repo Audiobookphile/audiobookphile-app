@@ -297,6 +297,8 @@ public struct BookDetailView: View {
                             .glassCard(cornerRadius: 12)
                         }
                         .buttonStyle(.plain)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Previous in series, \(prev.title)")
                     }
 
                     if let next = viewModel.nextInSeries {
@@ -323,6 +325,8 @@ public struct BookDetailView: View {
                             .padding(.vertical, 10)
                             .glassCard(cornerRadius: 12)
                         }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Next in series, \(next.title)")
                         .buttonStyle(.plain)
                     }
                 }

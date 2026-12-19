@@ -14,9 +14,7 @@ public struct ListeningStreakCalculator: Sendable {
     public static func calculateStreak(sessions: [PlaybackSessionRow], referenceDate: Date = Date()) -> Int {
         var calendar = Calendar.current
         calendar.timeZone = TimeZone.current
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = TimeZone.current
+        let formatter = Formatters.isoDay
 
         let activeDates = Set(sessions.compactMap { session -> String? in
             guard let time = session.timeListening, time > 0 else { return nil }

@@ -62,7 +62,7 @@ public struct FluidAuraBackground: View {
                 .ignoresSafeArea()
         }
         .onAppear {
-            withAnimation(.easeInOut(duration: 8.0).repeatForever(autoreverses: true)) {
+            withAnimation(AccessibilitySettings.ambient(.easeInOut(duration: 8.0).repeatForever(autoreverses: true))) {
                 animate = true
             }
         }
