@@ -1,0 +1,71 @@
+name: App Store Connect Submit for Review (manual)
+
+# Manual, dispatch-only production submission. Attaches the chosen VALID
+# build to the editable App Store version (creating the version if none is
+# open), writes the What's New text, and submits the version to App Review.
+# Nothing here runs on push — submission is a deliberate human action.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Marketing version (blank = repo VERSION file)"
+        type: string
+        required: false
+      build:
+        description: "Build number to attach (blank = newest VALID build)"
+        type: string
+        required: false
+      whats_new:
+        description: "What's New in this version"
+        type: string
+        required: false
+        default: "Book detail: Play/Continue button now spans the full width. Bug fixes and playback improvements."
+
+concurrency:
+  group: asc-submit-review
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    name: Submit App Store Version for Review
+    runs-on: [self-hosted, macOS]
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Install ASC Credentials
+        env:
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 || secrets.APP_STORE_CONNECT_API_KEY }}
+          APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID || '3B28BL42D3' }}
+          APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID || '69a6de8f-c4a2-47e3-e053-5b8c7c11a4d1' }}
+        run: |
+          if [ -z "$APP_STORE_CONNECT_API_KEY_BASE64" ]; then
+            echo "❌ No App Store Connect API key in secrets"; exit 1
+          fi
+          export ASC_KEY_ID="$APP_STORE_CONNECT_API_KEY_ID"
+          export ASC_ISSUER_ID="$APP_STORE_CONNECT_API_ISSUER_ID"
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          ASC_KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          echo "$APP_STORE_CONNECT_API_KEY_BASE64" | base64 --decode > "$ASC_KEY_PATH"
+          chmod 600 "$ASC_KEY_PATH"
+          echo "ASC_KEY_PATH=$ASC_KEY_PATH" >> "$GITHUB_ENV"
+          echo "ASC_KEY_ID=$ASC_KEY_ID" >> "$GITHUB_ENV"
+          echo "ASC_ISSUER_ID=$ASC_ISSUER_ID" >> "$GITHUB_ENV"
+
+      - name: Submit for Review
+        run: |
+          set -euo pipefail
+          VERSION="${INPUT_VERSION:-$(cat VERSION)}"
+          ARGS=(--version-string "$VERSION" --submit-review)
+          if [ -n "${INPUT_BUILD:-}" ]; then ARGS+=(--build-version "$INPUT_BUILD"); fi
+          if [ -n "${INPUT_WHATS_NEW:-}" ]; then ARGS+=(--whats-new "$INPUT_WHATS_NEW"); fi
+          ./scripts/distribute.sh production "${ARGS[@]}"
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_BUILD: ${{ inputs.build }}
+          INPUT_WHATS_NEW: ${{ inputs.whats_new }}
+
+      - name: Clean Up Credentials
+        if: always()
+        run: rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_"*.p8 || true
