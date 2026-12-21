@@ -85,6 +85,13 @@ public class DownloadService: NSObject, URLSessionDownloadDelegate {
     }
 
     public func downloadBook(_ book: Book) async {
+        await downloadBook(libraryItemId: book.id, title: book.title)
+    }
+
+    /// Download by id — lets playback start an auto-download without a full
+    /// `Book` object (the manifest carries title/author/duration).
+    public func downloadBook(libraryItemId: String, title: String = "") async {
+        let displayName = title.isEmpty ? libraryItemId : title
         if AppState.shared.settings.downloadPolicy == .wifiOnly && NetworkMonitor.shared.isMetered {
             print("[Download] Blocked: Download on cellular is disabled (policy: wifiOnly)")
             return
@@ -93,26 +100,26 @@ public class DownloadService: NSObject, URLSessionDownloadDelegate {
             print("[Download] Blocked: Downloads are disabled by policy")
             return
         }
-        if downloads.contains(where: { $0.libraryItemId == book.id && $0.status == .completed }) {
+        if downloads.contains(where: { $0.libraryItemId == libraryItemId && $0.status == .completed }) {
             return
         }
-        if downloadQueue.contains(book.id) || activeBookId == book.id {
+        if downloadQueue.contains(libraryItemId) || activeBookId == libraryItemId {
             return
         }
 
         do {
-            print("[Download] Requesting download manifest for: \(book.title)")
-            let manifest = try await AudiobookphileAPI.shared.getDownloadManifest(libraryItemId: book.id)
+            print("[Download] Requesting download manifest for: \(displayName)")
+            let manifest = try await AudiobookphileAPI.shared.getDownloadManifest(libraryItemId: libraryItemId)
             let tracks = manifest.tracks
             guard !tracks.isEmpty else {
-                print("[Download] Error: no audio tracks found for \(book.title)")
+                print("[Download] Error: no audio tracks found for \(displayName)")
                 return
             }
 
             let trackPaths = tracks.map { $0.url }
 
             let download = Download(
-                libraryItemId: book.id,
+                libraryItemId: libraryItemId,
                 title: manifest.title,
                 author: manifest.author,
                 progress: 0.0,
@@ -122,7 +129,7 @@ public class DownloadService: NSObject, URLSessionDownloadDelegate {
                 duration: manifest.duration
             )
 
-            if let index = downloads.firstIndex(where: { $0.libraryItemId == book.id }) {
+            if let index = downloads.firstIndex(where: { $0.libraryItemId == libraryItemId }) {
                 downloads[index] = download
             } else {
                 downloads.append(download)
@@ -130,12 +137,12 @@ public class DownloadService: NSObject, URLSessionDownloadDelegate {
 
             saveDownloadsIndex()
 
-            downloadQueue.append(book.id)
-            trackPathsMap[book.id] = trackPaths
+            downloadQueue.append(libraryItemId)
+            trackPathsMap[libraryItemId] = trackPaths
 
             processQueue()
         } catch {
-            print("[Download] Failed to start download for \(book.title): \(error)")
+            print("[Download] Failed to start download for \(displayName): \(error)")
         }
     }
 

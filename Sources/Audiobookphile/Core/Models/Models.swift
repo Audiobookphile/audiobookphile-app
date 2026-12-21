@@ -79,6 +79,7 @@ public struct AppSettings: Codable, Sendable {
     public var jumpBackwardsTime: Int = 10
     public var lockScreenControls: Bool = true
     public var autoDownloadPodcasts: Bool = false
+    public var autoDownloadOnPlay: Bool = true
     public var sleepTimerAutoStart: Bool = false
     public var sleepTimerDefaultTime: Int = 900 // 15 minutes
     public var theme: AppTheme = .system
@@ -124,6 +125,7 @@ public struct AppSettings: Codable, Sendable {
         jumpBackwardsTime = try container.decodeIfPresent(Int.self, forKey: .jumpBackwardsTime) ?? 10
         lockScreenControls = try container.decodeIfPresent(Bool.self, forKey: .lockScreenControls) ?? true
         autoDownloadPodcasts = try container.decodeIfPresent(Bool.self, forKey: .autoDownloadPodcasts) ?? false
+        autoDownloadOnPlay = try container.decodeIfPresent(Bool.self, forKey: .autoDownloadOnPlay) ?? true
         sleepTimerAutoStart = try container.decodeIfPresent(Bool.self, forKey: .sleepTimerAutoStart) ?? false
         sleepTimerDefaultTime = try container.decodeIfPresent(Int.self, forKey: .sleepTimerDefaultTime) ?? 900
         theme = try container.decodeIfPresent(AppTheme.self, forKey: .theme) ?? .system
@@ -160,6 +162,7 @@ public struct AppSettings: Codable, Sendable {
         case defaultPlaybackSpeed
         case lockScreenControls
         case autoDownloadPodcasts
+        case autoDownloadOnPlay
         case sleepTimerAutoStart
         case sleepTimerDefaultTime
         case theme

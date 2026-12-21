@@ -437,6 +437,13 @@ public struct SettingsView: View {
                 isOn: $viewModel.perBookPlaybackSpeedEnabled
             )
 
+            // Auto-Download When Played
+            SettingsToggleRow(
+                icon: "arrow.down.circle.fill",
+                title: "Auto-Download When Played",
+                isOn: $viewModel.autoDownloadOnPlay
+            )
+
             // Auto-Delete Finished Downloads
             SettingsToggleRow(
                 icon: "trash.circle.fill",
@@ -662,12 +669,22 @@ public struct SettingsView: View {
 
     // MARK: - About Section
 
+    /// Reads the marketing version and build number from the built Info.plist
+    /// (sourced from the repo-root VERSION file) instead of a hardcoded string.
+    private var appVersionString: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = info["CFBundleShortVersionString"] as? String ?? ""
+        let build = info["CFBundleVersion"] as? String ?? ""
+        if version.isEmpty { return "—" }
+        return build.isEmpty ? version : "\(version) (\(build))"
+    }
+
     private var aboutSection: some View {
         SettingsSection(title: "About") {
             SettingsRow(
                 icon: "info.circle",
                 title: "Version",
-                value: "1.0.0"
+                value: appVersionString
             ) {}
 
             SettingsRow(
@@ -879,6 +896,15 @@ public class SettingsViewModel {
         set {
             var s = AppState.shared.settings
             s.perBookPlaybackSpeedEnabled = newValue
+            AppState.shared.updateSettings(s)
+        }
+    }
+
+    public var autoDownloadOnPlay: Bool {
+        get { AppState.shared.settings.autoDownloadOnPlay }
+        set {
+            var s = AppState.shared.settings
+            s.autoDownloadOnPlay = newValue
             AppState.shared.updateSettings(s)
         }
     }

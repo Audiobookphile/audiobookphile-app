@@ -134,6 +134,9 @@ public class BookDetailViewModel {
                     finishedAt: newFinished ? Date() : nil
                 )
                 detailedBook?.userMediaProgress = newProgress
+                if newFinished && AppState.shared.settings.autoDeleteFinishedDownloads {
+                    try? DownloadService.shared.deleteDownload(bookId: detailed.id)
+                }
             } catch {
                 print("[BookDetailViewModel] Error toggling finished: \(error)")
             }

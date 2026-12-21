@@ -66,4 +66,69 @@ final class CarAutoResumePolicyTests: XCTestCase {
             )
         )
     }
+
+    // MARK: - Restoring the last played book when nothing is loaded
+
+    /// Car connects after a relaunch: no session loaded, a remembered book
+    /// exists, Auto Resume is on -> restore and resume it.
+    func testCarRouteRestoresLastPlayedWhenNothingLoaded() {
+        XCTAssertTrue(
+            CarAutoResumePolicy.shouldRestoreLastSession(
+                isCarAudioRoute: true,
+                autoResumeEnabled: true,
+                hasLoadedSession: false,
+                hasLastPlayedItem: true,
+                isPlaying: false
+            )
+        )
+    }
+
+    func testRestoreRequiresAutoResume() {
+        XCTAssertFalse(
+            CarAutoResumePolicy.shouldRestoreLastSession(
+                isCarAudioRoute: true,
+                autoResumeEnabled: false,
+                hasLoadedSession: false,
+                hasLastPlayedItem: true,
+                isPlaying: false
+            )
+        )
+    }
+
+    /// A loaded session is handled by shouldResume, never by the restore path.
+    func testRestoreDoesNotRunWhenSessionLoaded() {
+        XCTAssertFalse(
+            CarAutoResumePolicy.shouldRestoreLastSession(
+                isCarAudioRoute: true,
+                autoResumeEnabled: true,
+                hasLoadedSession: true,
+                hasLastPlayedItem: true,
+                isPlaying: false
+            )
+        )
+    }
+
+    func testRestoreRequiresRememberedBook() {
+        XCTAssertFalse(
+            CarAutoResumePolicy.shouldRestoreLastSession(
+                isCarAudioRoute: true,
+                autoResumeEnabled: true,
+                hasLoadedSession: false,
+                hasLastPlayedItem: false,
+                isPlaying: false
+            )
+        )
+    }
+
+    func testRestoreNeverRunsForNonCarRoute() {
+        XCTAssertFalse(
+            CarAutoResumePolicy.shouldRestoreLastSession(
+                isCarAudioRoute: false,
+                autoResumeEnabled: true,
+                hasLoadedSession: false,
+                hasLastPlayedItem: true,
+                isPlaying: false
+            )
+        )
+    }
 }
