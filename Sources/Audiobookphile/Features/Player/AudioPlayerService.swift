@@ -223,7 +223,16 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
             engine.cleanup()
             #endif
             self.session = nil
+            // An explicit close is a stop: don't let a later car connect
+            // resurrect a book the user dismissed.
+            UserDefaults.standard.removeObject(forKey: LastPlayedKeys.libraryItemId)
+            UserDefaults.standard.removeObject(forKey: LastPlayedKeys.episodeId)
         }
+    }
+
+    private enum LastPlayedKeys {
+        static let libraryItemId = "abp_lastPlayedLibraryItemId"
+        static let episodeId = "abp_lastPlayedEpisodeId"
     }
 
     public func startPlayback(session: PlaybackSession) {
@@ -239,6 +248,14 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         logger.info("startPlayback called - session id: \(session.id)")
 
         self.session = session
+        // Remember the last book so a car connect (or cold start after the
+        // app was relaunched) can restore it — see autoResumeForCarConnect().
+        UserDefaults.standard.set(session.libraryItemId, forKey: LastPlayedKeys.libraryItemId)
+        if let episodeId = session.episodeId {
+            UserDefaults.standard.set(episodeId, forKey: LastPlayedKeys.episodeId)
+        } else {
+            UserDefaults.standard.removeObject(forKey: LastPlayedKeys.episodeId)
+        }
 
         // Persist the replaced session's listening position. Deliberately does
         // NOT touch the shared engine, sync timers, or player state — those now
@@ -327,22 +344,60 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         }, onSyncComplete: { [weak self] in
             self?.syncWidgetState()
         })
+
+        // Auto-download the book being listened to, so it is available offline
+        // and can be auto-removed when finished (Auto-Delete Finished Downloads).
+        if AppState.shared.settings.autoDownloadOnPlay {
+            let libraryItemId = session.libraryItemId
+            let title = session.displayTitle
+            Task { @MainActor in
+                await DownloadService.shared.downloadBook(libraryItemId: libraryItemId, title: title)
+            }
+        }
     }
 
     /// Resumes the loaded book when a Bluetooth/CarPlay route connects so the
-    /// car plays the audiobook rather than the system Music app. Controlled by
-    /// the existing "Auto Resume" setting; never overrides active playback.
+    /// car plays the audiobook rather than the system Music app. If no book is
+    /// loaded (e.g. the app was relaunched), the last played book is restored
+    /// and resumed. Controlled by the "Auto Resume" setting; never overrides
+    /// active playback.
     private func autoResumeForCarConnect() {
-        let shouldResume = CarAutoResumePolicy.shouldResume(
+        let settings = AppState.shared.settings
+        if CarAutoResumePolicy.shouldResume(
             isCarAudioRoute: true,
-            autoResumeEnabled: AppState.shared.settings.autoResume,
+            autoResumeEnabled: settings.autoResume,
             hasLoadedSession: session != nil,
             isPlaying: isPlaying
+        ) {
+            logger.info("Car audio route connected — auto-resuming the loaded audiobook")
+            reconfigureAudioSession()
+            play()
+            return
+        }
+
+        let lastItemId = UserDefaults.standard.string(forKey: LastPlayedKeys.libraryItemId)
+        let shouldRestore = CarAutoResumePolicy.shouldRestoreLastSession(
+            isCarAudioRoute: true,
+            autoResumeEnabled: settings.autoResume,
+            hasLoadedSession: session != nil,
+            hasLastPlayedItem: lastItemId != nil,
+            isPlaying: isPlaying
         )
-        guard shouldResume else { return }
-        logger.info("Car audio route connected — auto-resuming the loaded audiobook")
-        reconfigureAudioSession()
-        play()
+        guard shouldRestore, let libraryItemId = lastItemId else { return }
+        let lastEpisodeId = UserDefaults.standard.string(forKey: LastPlayedKeys.episodeId)
+        logger.info("Car audio route connected with no loaded session — restoring last played book")
+        Task { @MainActor in
+            do {
+                let restored = try await AudiobookphileAPI.shared.startPlaybackSession(
+                    libraryItemId: libraryItemId,
+                    episodeId: lastEpisodeId
+                )
+                self.reconfigureAudioSession()
+                self.startPlayback(session: restored)
+            } catch {
+                self.logger.error("Could not restore last played book for car connect: \(error.localizedDescription)")
+            }
+        }
     }
 
     public func play() {

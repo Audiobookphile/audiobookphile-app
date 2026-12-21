@@ -30,4 +30,28 @@ enum CarAutoResumePolicy {
         guard hasLoadedSession else { return false }
         return !isPlaying
     }
+
+    /// When a car route connects with no book loaded (for example after the app
+    /// was relaunched), should the app restore and resume the last book it played?
+    ///
+    /// - Parameters:
+    ///   - isCarAudioRoute: the new route is a Bluetooth or CarPlay output.
+    ///   - autoResumeEnabled: the user's "Auto Resume" setting.
+    ///   - hasLoadedSession: an audiobook is already loaded in the player.
+    ///   - hasLastPlayedItem: a previously played book is remembered on disk.
+    ///   - isPlaying: playback is already running.
+    /// - Returns: true when the last played book should be restored and resumed.
+    static func shouldRestoreLastSession(
+        isCarAudioRoute: Bool,
+        autoResumeEnabled: Bool,
+        hasLoadedSession: Bool,
+        hasLastPlayedItem: Bool,
+        isPlaying: Bool
+    ) -> Bool {
+        guard isCarAudioRoute else { return false }
+        guard autoResumeEnabled else { return false }
+        guard !hasLoadedSession else { return false }
+        guard hasLastPlayedItem else { return false }
+        return !isPlaying
+    }
 }
