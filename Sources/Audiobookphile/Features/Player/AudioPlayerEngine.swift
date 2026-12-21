@@ -35,6 +35,9 @@ public class AudioPlayerEngine {
     public var onItemStalled: (() -> Void)?
     public var onPeriodicTimeUpdate: ((CMTime) -> Void)?
     public var onAudioRouteLost: (() -> Void)?
+    /// Fired when a Bluetooth or CarPlay output becomes available, so the player
+    /// can claim playback before iOS auto-resumes Apple Music.
+    public var onAudioRouteConnected: (() -> Void)?
     public var onAudioInterruptionBegan: (() -> Void)?
     public var onAudioInterruptionEnded: ((Bool) -> Void)?
 
@@ -290,6 +293,17 @@ public class AudioPlayerEngine {
 
                 if reason == .oldDeviceUnavailable {
                     self.onAudioRouteLost?()
+                } else if reason == .newDeviceAvailable {
+                    let outputs = AVAudioSession.sharedInstance().currentRoute.outputs
+                    let isCarRoute = outputs.contains { output in
+                        output.portType == .bluetoothA2DP ||
+                            output.portType == .bluetoothHFP ||
+                            output.portType == .bluetoothLE ||
+                            output.portType == .carAudio
+                    }
+                    if isCarRoute {
+                        self.onAudioRouteConnected?()
+                    }
                 }
             }
         }
