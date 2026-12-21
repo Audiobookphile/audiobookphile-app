@@ -119,14 +119,23 @@ def main() -> int:
                 }
             })["data"]
 
-        try:
-            version = create_version()
-        except Exception:
-            # A rejected version leaves an open review submission behind, and
-            # App Store Connect refuses to create a new version while it is
-            # unresolved ("You cannot create a new version of the App in the
-            # current state"). Clear it, then retry once.
-            print("Creation blocked by an open review submission — cancelling it.")
+        REMOVABLE_STATES = (
+            "REJECTED",
+            "DEVELOPER_REJECTED",
+            "INVALID_BINARY",
+            "DEVELOPER_REMOVED_FROM_SALE",
+        )
+
+        def editable_versions():
+            """Versions that hold the platform's new-version slot but are editable."""
+            versions = api_request("GET", f"/apps/{app_id}/appStoreVersions?limit=50").get("data", [])
+            return [
+                v for v in versions
+                if v.get("attributes", {}).get("platform") == PLATFORM
+                and v.get("attributes", {}).get("appStoreState") in REMOVABLE_STATES
+            ]
+
+        def cancel_open_submissions() -> None:
             subs = api_request("GET", f"/reviewSubmissions?filter[app]={app_id}&limit=20").get("data", [])
             for sub in subs:
                 state = sub.get("attributes", {}).get("state")
@@ -136,7 +145,53 @@ def main() -> int:
                                  "attributes": {"canceled": True}}
                     })
                     print(f"  ↩️ cancelled submission {sub['id']} (was {state})")
+
+        def clear_rejected_version_slot():
+            """Free the platform slot held by a rejected version.
+
+            App Store Connect refuses to create a new version while a rejected
+            one exists ("You cannot create a new version of the App in the
+            current state"), and the API has no way to clear the state. Two
+            API paths do work:
+              1. Reuse the rejected version by renaming it to the target
+                 version string — keeps its localizations and screenshots.
+              2. If the rename is refused (only certain states allow it),
+                 delete the rejected version and create a fresh one.
+            """
+            for stale in editable_versions():
+                old = stale.get("attributes", {}).get("versionString")
+                try:
+                    reused = api_request("PATCH", f"/appStoreVersions/{stale['id']}", {
+                        "data": {"type": "appStoreVersions", "id": stale["id"],
+                                 "attributes": {"versionString": wanted}}
+                    })["data"]
+                    print(f"♻️ Reused rejected version {old} as {wanted} "
+                          f"(id {reused['id']}) — metadata and screenshots preserved")
+                    return reused
+                except Exception as exc:
+                    print(f"Rename of rejected version {old} was refused ({exc}); deleting it instead")
+                try:
+                    api_request("DELETE", f"/appStoreVersions/{stale['id']}")
+                    print(f"🗑️ Deleted rejected version {old} (id {stale['id']})")
+                    return create_version()
+                except Exception as exc:
+                    print(f"Could not delete rejected version {old}: {exc}")
+            return create_version()
+
+        try:
             version = create_version()
+        except Exception:
+            # A rejected version leaves an open review submission behind, and
+            # App Store Connect refuses to create a new version while it is
+            # unresolved. Clear it, then retry once; if the rejected version
+            # still holds the slot, reuse or delete it through the API.
+            print("Creation blocked — cancelling any open review submission first.")
+            cancel_open_submissions()
+            try:
+                version = create_version()
+            except Exception:
+                print("Creation blocked by a rejected version — freeing the platform slot via the API.")
+                version = clear_rejected_version_slot()
         print(f"✅ Created App Store version {wanted} (id {version['id']})")
 
     api_request("PATCH", f"/appStoreVersions/{version['id']}/relationships/build", {
