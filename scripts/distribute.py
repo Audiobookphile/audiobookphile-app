@@ -8,6 +8,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -118,6 +119,9 @@ def api_request(method: str, path: str, data: Optional[Dict[str, Any]] = None) -
     except urllib.error.HTTPError as e:
         err_msg = e.read().decode("utf-8")
         print(f"API Error [{e.code}] {method} {url}:\n{err_msg}", file=sys.stderr)
+        # Keep the body reachable for callers that turn ASC errors into
+        # actionable guidance (e.g. the review compliance blockers).
+        e.asc_body = err_msg  # type: ignore[attr-defined]
         raise
 
 
@@ -634,6 +638,22 @@ def distribute_testflight(app_id: str, build_id: str, group_name: Optional[str] 
     print("🎉 TestFlight distribution complete!")
 
 
+# Apple's mainland-China app compliance declarations (App Store Connect ->
+# App -> General -> App Compliance). Since Nov 2026 ASC refuses to add a
+# version to a review submission until they are answered, and the public API
+# has no endpoint for them. The 409 body names the unfulfilled form ids.
+CHINA_COMPLIANCE_FORMS = {
+    "SECURITYASF395E": "Security Assessment",
+    "AIGENERATEFD1DE": "AI Generated or Synthetic Content",
+}
+
+
+def compliance_form_codes(exc: Exception) -> List[str]:
+    """Form ids from an ASC 409 that blocked a submission on compliance."""
+    body = getattr(exc, "asc_body", "") or ""
+    return re.findall(r"PPM\.compliance\.form\.([A-Z0-9]+)\.", body)
+
+
 def distribute_production(app_id: str, build_id: str, version_string: Optional[str] = None, whats_new: Optional[str] = None, submit_review: bool = False):
     print(f"\n🚀 Preparing Production App Store Release for build {build_id}...")
 
@@ -747,17 +767,22 @@ def distribute_production(app_id: str, build_id: str, version_string: Optional[s
                 }
             })
             print("🎉 Successfully submitted to App Store Review!")
-        except Exception as e:
-            print(f"  Falling back to legacy submission endpoint: {e}")
-            api_request("POST", "/appStoreVersionSubmissions", {
-                "data": {
-                    "type": "appStoreVersionSubmissions",
-                    "relationships": {
-                        "appStoreVersion": {"data": {"type": "appStoreVersions", "id": version_id}}
-                    }
-                }
-            })
-            print("🎉 Successfully submitted to App Store Review!")
+        except urllib.error.HTTPError as e:
+            forms = compliance_form_codes(e) if e.code == 409 else []
+            if forms:
+                names = ", ".join(
+                    f"{code} ({CHINA_COMPLIANCE_FORMS.get(code, 'app compliance declaration')})"
+                    for code in sorted(set(forms))
+                )
+                print("\n❌ App Store Connect blocked the submission — unfulfilled compliance requirement(s):")
+                print(f"   {names}")
+                print("   Answer them in App Store Connect -> App -> General -> App Compliance")
+                print("   (web UI only; the public App Store Connect API has no endpoint for them).")
+                print("   The review submission is ready and will be reused when you re-run this command.")
+                raise SystemExit(1)
+            # appStoreVersionSubmissions is retired (403) — surface the real error.
+            print(f"❌ Submission failed: {e}")
+            raise
     else:
         print("ℹ️ Submission omitted (use --submit-review to automatically submit for Apple review).")
 
