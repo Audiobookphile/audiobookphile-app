@@ -196,6 +196,10 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         engine.onAudioRouteLost = { [weak self] in
             self?.pause()
         }
+
+        engine.onAudioRouteConnected = { [weak self] in
+            self?.autoResumeForCarConnect()
+        }
         
         engine.onAudioInterruptionBegan = { [weak self] in
             self?.pause()
@@ -323,6 +327,22 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         }, onSyncComplete: { [weak self] in
             self?.syncWidgetState()
         })
+    }
+
+    /// Resumes the loaded book when a Bluetooth/CarPlay route connects so the
+    /// car plays the audiobook rather than the system Music app. Controlled by
+    /// the existing "Auto Resume" setting; never overrides active playback.
+    private func autoResumeForCarConnect() {
+        let shouldResume = CarAutoResumePolicy.shouldResume(
+            isCarAudioRoute: true,
+            autoResumeEnabled: AppState.shared.settings.autoResume,
+            hasLoadedSession: session != nil,
+            isPlaying: isPlaying
+        )
+        guard shouldResume else { return }
+        logger.info("Car audio route connected — auto-resuming the loaded audiobook")
+        reconfigureAudioSession()
+        play()
     }
 
     public func play() {
