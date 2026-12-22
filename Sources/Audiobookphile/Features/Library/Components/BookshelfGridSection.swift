@@ -319,7 +319,7 @@ public struct BookshelfListRow: View {
 
             Button {
                 Task {
-                    if let session = try? await AudiobookphileAPI.shared.startPlaybackSession(libraryItemId: book.id) {
+                    if let session = try? await AudioPlayerService.shared.requestSessionForPlayback(libraryItemId: book.id) {
                         AudioPlayerService.shared.startPlayback(session: session)
                     }
                 }

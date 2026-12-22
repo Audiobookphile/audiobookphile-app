@@ -82,7 +82,9 @@ public class BookDetailViewModel {
             isStartingPlayback = true
             defer { isStartingPlayback = false }
             do {
-                let session = try await AudiobookphileAPI.shared.startPlaybackSession(libraryItemId: detailed.id)
+                // Guarded: a late response from an earlier Play tap (another book) must
+                // not replace the book the user just asked for.
+                guard let session = try await AudioPlayerService.shared.requestSessionForPlayback(libraryItemId: detailed.id) else { return }
 
                 // If a seek time is supplied (e.g. from tapping a chapter), store it before starting
                 if let seekTime = seekToTime {
