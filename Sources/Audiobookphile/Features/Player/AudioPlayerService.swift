@@ -235,6 +235,50 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         static let episodeId = "abp_lastPlayedEpisodeId"
     }
 
+    /// Monotonic id of the newest play request. A session that comes back after
+    /// a newer play request was issued is stale and must not replace the book
+    /// the user actually chose.
+    private var sessionRequestGeneration: UInt64 = 0
+
+    /// Requests a playback session and returns it only if this is still the
+    /// newest play request.
+    ///
+    /// Pressing Play on book A and quickly on book B can return A's session
+    /// after B's — the UI then shows B (Sapiens) while A's audio (Dark
+    /// Psychology) plays. The web player already guards this race with
+    /// `isStaleSessionResponse`; the app had no equivalent. A superseded
+    /// response is closed server-side and discarded (returns nil).
+    public func requestSessionForPlayback(
+        libraryItemId: String,
+        episodeId: String? = nil
+    ) async throws -> PlaybackSession? {
+        sessionRequestGeneration &+= 1
+        let generation = sessionRequestGeneration
+        do {
+            let session = try await AudiobookphileAPI.shared.startPlaybackSession(
+                libraryItemId: libraryItemId,
+                episodeId: episodeId
+            )
+            guard generation == sessionRequestGeneration else {
+                logger.info("Discarding stale playback session \(session.id) for \(session.libraryItemId) — superseded by a newer play request")
+                Task {
+                    try? await AudiobookphileAPI.shared.closePlaybackSession(
+                        sessionId: session.id,
+                        currentTime: session.currentTime,
+                        duration: session.duration
+                    )
+                }
+                return nil
+            }
+            return session
+        } catch {
+            // A failure from a superseded request is not the user's current
+            // intent either — don't surface it or clear the active book.
+            if generation != sessionRequestGeneration { return nil }
+            throw error
+        }
+    }
+
     public func startPlayback(session: PlaybackSession) {
         // Capture the outgoing session BEFORE swapping state. The old code
         // spawned `Task { await closeSession() }` which reads `self.session`
@@ -388,10 +432,10 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         logger.info("Car audio route connected with no loaded session — restoring last played book")
         Task { @MainActor in
             do {
-                let restored = try await AudiobookphileAPI.shared.startPlaybackSession(
+                guard let restored = try await self.requestSessionForPlayback(
                     libraryItemId: libraryItemId,
                     episodeId: lastEpisodeId
-                )
+                ) else { return }
                 self.reconfigureAudioSession()
                 self.startPlayback(session: restored)
             } catch {
@@ -451,10 +495,10 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         Task { @MainActor in
             do {
                 logger.info("Manual retry triggered: refreshing playback session for \(session.libraryItemId)...")
-                let refreshed = try await AudiobookphileAPI.shared.startPlaybackSession(
+                guard let refreshed = try await self.requestSessionForPlayback(
                     libraryItemId: session.libraryItemId,
                     episodeId: session.episodeId
-                )
+                ) else { return }
                 self.session = refreshed
                 let trackInfo = self.findTrackIndexAndOffset(for: self.currentTime)
                 self.currentTrackIndex = trackInfo.index
@@ -862,10 +906,10 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
             Task { @MainActor in
                 do {
                     logger.info("Presigned URL or stream failed after 3 retries; refreshing session from server for \(session.libraryItemId)...")
-                    let refreshed = try await AudiobookphileAPI.shared.startPlaybackSession(
+                    guard let refreshed = try await self.requestSessionForPlayback(
                         libraryItemId: session.libraryItemId,
                         episodeId: session.episodeId
-                    )
+                    ) else { return }
                     guard self.session?.id == session.id || self.session?.libraryItemId == session.libraryItemId else { return }
 
                     self.session = refreshed
