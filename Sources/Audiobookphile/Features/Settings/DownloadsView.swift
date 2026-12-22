@@ -30,9 +30,13 @@ public struct Download: Identifiable, Codable {
     public var totalSize: Int64
     public var status: DownloadStatus
     public var audioTracks: [String]
+    /// Expected byte size of every track, in the same order as `audioTracks`.
+    /// Optional so a downloads.json written by an older build still decodes;
+    /// a nil/empty list marks a legacy download whose files were not size-checked.
+    public var trackSizes: [Int64]?
     public var duration: Double?
 
-    public init(libraryItemId: String, title: String, author: String, progress: Double, totalSize: Int64, status: DownloadStatus, audioTracks: [String] = [], duration: Double? = nil) {
+    public init(libraryItemId: String, title: String, author: String, progress: Double, totalSize: Int64, status: DownloadStatus, audioTracks: [String] = [], trackSizes: [Int64]? = nil, duration: Double? = nil) {
         self.libraryItemId = libraryItemId
         self.title = title
         self.author = author
@@ -40,6 +44,7 @@ public struct Download: Identifiable, Codable {
         self.totalSize = totalSize
         self.status = status
         self.audioTracks = audioTracks
+        self.trackSizes = trackSizes
         self.duration = duration
     }
 }
@@ -129,6 +134,7 @@ public class DownloadService: NSObject, URLSessionDownloadDelegate {
             }
 
             let trackPaths = tracks.map { $0.url }
+            let expectedSizes = tracks.map { $0.size }
 
             let download = Download(
                 libraryItemId: libraryItemId,
@@ -138,6 +144,7 @@ public class DownloadService: NSObject, URLSessionDownloadDelegate {
                 totalSize: manifest.totalSize,
                 status: .pending,
                 audioTracks: trackPaths,
+                trackSizes: expectedSizes,
                 duration: manifest.duration
             )
 
@@ -462,6 +469,18 @@ public class DownloadService: NSObject, URLSessionDownloadDelegate {
             return nil
         }
 
+        // Never hand a pre-existing corrupted download to the player. The old
+        // download delegate filed a cancelled download's bytes under whichever
+        // book started next, so Sapiens' track_0 could literally be a Dark
+        // Psychology chapter. Reading that file plays the wrong book while the
+        // title says Sapiens. Validate byte sizes against the manifest: a
+        // mismatch removes the file, re-queues a clean download, and returns
+        // nil so this session streams the correct audio from B2 immediately.
+        guard isCompletedDownloadIntact(download, files: files) else {
+            repairCorruptedDownload(download, reason: "downloaded files do not match the manifest sizes")
+            return nil
+        }
+
         if let index = matchedIndex,
            let match = files.first(where: { $0.lastPathComponent.hasPrefix("track_\(index).") }) {
             return match
@@ -476,6 +495,104 @@ public class DownloadService: NSObject, URLSessionDownloadDelegate {
         }
 
         return nil
+    }
+
+    private func localFileSize(_ url: URL) -> Int64 {
+        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? 0
+    }
+
+    /// Checks that the files on disk are the bytes the manifest promised.
+    ///
+    /// New downloads carry per-track sizes. Legacy downloads (written before
+    /// `trackSizes` existed) only carry the book total; a single-track book can
+    /// still be verified exactly against that total, which is the shape of the
+    /// Sapiens/Dark-Psychology corruption. Multi-track legacy downloads have no
+    /// per-track reference to check against, so they are validated lazily by
+    /// `scheduleLegacyTrackSizeRefresh` and trusted meanwhile.
+    private func isCompletedDownloadIntact(_ download: Download, files: [URL]) -> Bool {
+        var localSizes: [Int: Int64] = [:]
+        for file in files {
+            let name = file.lastPathComponent
+            guard name.hasPrefix("track_") else { continue }
+            let rest = name.dropFirst("track_".count)
+            let digits = rest.prefix(while: { $0.isNumber })
+            guard !digits.isEmpty, let index = Int(digits) else { continue }
+            localSizes[index] = localFileSize(file)
+        }
+
+        switch DownloadIntegrityPolicy.evaluate(
+            trackCount: download.audioTracks.count,
+            trackSizes: download.trackSizes,
+            totalSize: download.totalSize,
+            localFileSizes: localSizes
+        ) {
+        case .intact:
+            return true
+        case .corrupt:
+            return false
+        case .legacyNeedsManifest(let trustWhileRefreshing):
+            scheduleLegacyTrackSizeRefresh(download)
+            return trustWhileRefreshing
+        }
+    }
+
+    private func scheduleLegacyTrackSizeRefresh(_ download: Download) {
+        let bookId = download.libraryItemId
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            guard let index = self.downloads.firstIndex(where: { $0.libraryItemId == bookId }),
+                  self.downloads[index].status == .completed,
+                  self.downloads[index].trackSizes == nil else { return }
+            do {
+                let manifest = try await AudiobookphileAPI.shared.getDownloadManifest(libraryItemId: bookId)
+                guard let currentIndex = self.downloads.firstIndex(where: { $0.libraryItemId == bookId }),
+                      self.downloads[currentIndex].status == .completed else { return }
+                let sizes = manifest.tracks.map { $0.size }
+                guard sizes.count == self.downloads[currentIndex].audioTracks.count else { return }
+                self.downloads[currentIndex].trackSizes = sizes
+                self.downloads[currentIndex].totalSize = manifest.totalSize
+                self.saveDownloadsIndex()
+
+                // Validate the legacy files right now instead of waiting for
+                // another play: if the bytes don't match the manifest, remove
+                // them and re-queue a clean copy.
+                let updated = self.downloads[currentIndex]
+                let bookDir = self.downloadsDirectory.appendingPathComponent(bookId, isDirectory: true)
+                if let files = try? self.fm.contentsOfDirectory(at: bookDir, includingPropertiesForKeys: nil),
+                   !self.isCompletedDownloadIntact(updated, files: files) {
+                    self.repairCorruptedDownload(updated, reason: "legacy download does not match manifest sizes")
+                }
+            } catch {
+                print("[Download] Could not refresh manifest for \(bookId): \(error)")
+            }
+        }
+    }
+
+    /// Deletes a download whose local bytes are corrupt and re-queues it. The
+    /// caller returns nil from `getLocalTrackURL` so playback streams the B2
+    /// object instead of playing the wrong audio.
+    private func repairCorruptedDownload(_ download: Download, reason: String) {
+        let bookId = download.libraryItemId
+        print("[Download] Corrupted download for \(bookId) (\(reason)) — removing and re-downloading")
+        let bookDir = downloadsDirectory.appendingPathComponent(bookId, isDirectory: true)
+        try? fm.removeItem(at: bookDir)
+        try? fm.removeItem(at: downloadsDirectory.appendingPathComponent("\(bookId)_resume.dat"))
+
+        if let index = downloads.firstIndex(where: { $0.libraryItemId == bookId }) {
+            downloads[index].status = .failed
+            downloads[index].progress = 0.0
+        }
+        activeDownloads.removeValue(forKey: bookId)
+        saveDownloadsIndex()
+
+        let settings = AppState.shared.settings
+        let blockedByPolicy = settings.downloadPolicy == .never ||
+            (settings.downloadPolicy == .wifiOnly && NetworkMonitor.shared.isMetered)
+        guard !blockedByPolicy else { return }
+        let title = download.title
+        Task { @MainActor [weak self] in
+            await self?.downloadBook(libraryItemId: bookId, title: title)
+        }
     }
 
     // MARK: - URLSessionDownloadDelegate conformances
@@ -555,11 +672,30 @@ public class DownloadService: NSObject, URLSessionDownloadDelegate {
                 print("[Download] Saved track \(trackIndex) to \(destFile.path)")
 
                 let fileSize = (try? self.fm.attributesOfItem(atPath: destFile.path)[.size] as? Int64) ?? 0
+                // A partial/HTML error response or a misfiled task must never be
+                // accepted as a finished track: verify the byte count against
+                // the manifest before marking it done.
+                var expectedSize: Int64 = 0
+                if let sizes = self.downloads.first(where: { $0.libraryItemId == bookId })?.trackSizes,
+                   trackIndex < sizes.count {
+                    expectedSize = sizes[trackIndex]
+                }
+                if expectedSize > 0 && fileSize != expectedSize {
+                    print("[Download] Size mismatch for \(bookId) track \(trackIndex): got \(fileSize), expected \(expectedSize) — discarding")
+                    try? self.fm.removeItem(at: destFile)
+                    self.handleActiveDownloadFailed(error: APIError.invalidResponse)
+                    return
+                }
                 if self.trackSizes[bookId] == nil {
                     self.trackSizes[bookId] = Array(repeating: 0, count: trackPaths.count)
                 }
                 self.trackSizes[bookId]?[trackIndex] = fileSize
 
+                // Release the slot before queueing the next track: downloadNextTrack
+                // refuses to start while activeDownloadTask is non-nil (its guard
+                // against overlapping assignments), so leaving the finished task
+                // installed stalled every multi-track download after track 0.
+                self.activeDownloadTask = nil
                 self.activeTrackIndex = trackIndex + 1
                 if self.activeTrackIndex >= trackPaths.count {
                     if let index = self.downloads.firstIndex(where: { $0.libraryItemId == bookId }) {
@@ -592,10 +728,11 @@ public class DownloadService: NSObject, URLSessionDownloadDelegate {
                 let context = self.taskContexts.removeValue(forKey: task.taskIdentifier)
                 let nsError = error as NSError
                 
-                // Save resume data if available (under the owning book, never
-                // whichever book happens to be active now)
+                // Save resume data only under the task's own book. Falling
+                // back to activeBookId filed a cancelled old task's resume
+                // data under whichever book started next.
                 if let resumeData = nsError.userInfo[NSURLSessionDownloadTaskResumeData] as? Data,
-                   let bookId = context?.bookId ?? self.activeBookId {
+                   let bookId = context?.bookId {
                     let fileURL = self.downloadsDirectory.appendingPathComponent("\(bookId)_resume.dat")
                     try? resumeData.write(to: fileURL)
                 }

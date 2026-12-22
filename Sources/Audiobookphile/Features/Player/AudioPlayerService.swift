@@ -239,6 +239,10 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
     /// a newer play request was issued is stale and must not replace the book
     /// the user actually chose.
     private var sessionRequestGeneration: UInt64 = 0
+    /// Number of explicit play requests currently awaiting a session response.
+    /// Used so a background car-connect restore never races ahead of a tap the
+    /// user just made.
+    private var playRequestsInFlight = 0
 
     /// Requests a playback session and returns it only if this is still the
     /// newest play request.
@@ -254,6 +258,8 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
     ) async throws -> PlaybackSession? {
         sessionRequestGeneration &+= 1
         let generation = sessionRequestGeneration
+        playRequestsInFlight += 1
+        defer { playRequestsInFlight = max(0, playRequestsInFlight - 1) }
         do {
             let session = try await AudiobookphileAPI.shared.startPlaybackSession(
                 libraryItemId: libraryItemId,
@@ -280,6 +286,9 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
     }
 
     public func startPlayback(session: PlaybackSession) {
+        // Explicitly starting playback supersedes any play request still in
+        // flight (e.g. a queued restore or an earlier tap).
+        sessionRequestGeneration &+= 1
         // Capture the outgoing session BEFORE swapping state. The old code
         // spawned `Task { await closeSession() }` which reads `self.session`
         // at execution time — by then it points at the NEW session, so the
@@ -431,6 +440,9 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         let lastEpisodeId = UserDefaults.standard.string(forKey: LastPlayedKeys.episodeId)
         logger.info("Car audio route connected with no loaded session — restoring last played book")
         Task { @MainActor in
+            // Never let a route-connect restore overtake a book the user just
+            // asked for (tap in flight) or replace a loaded session.
+            guard self.session == nil, self.playRequestsInFlight == 0 else { return }
             do {
                 guard let restored = try await self.requestSessionForPlayback(
                     libraryItemId: libraryItemId,
@@ -790,14 +802,21 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         if let item = engine.currentItem as? AVPlayerItem, item.status == .readyToPlay {
             let itemDur = item.duration.seconds
             if itemDur > 0 && !itemDur.isNaN && (track.duration <= 0 || abs(itemDur - track.duration) > 2) {
-                self.session?.audioTracks[self.currentTrackIndex].duration = itemDur
-                var currentOffset: TimeInterval = 0
-                if let tracks = self.session?.audioTracks {
-                    for i in 0..<tracks.count {
-                        self.session?.audioTracks[i].startOffset = currentOffset
-                        currentOffset += self.session?.audioTracks[i].duration ?? 0
+                if let accepted = PlaybackDurationGuard.acceptedObservedDuration(
+                    serverDuration: track.duration,
+                    observedDuration: itemDur
+                ) {
+                    self.session?.audioTracks[self.currentTrackIndex].duration = accepted
+                    var currentOffset: TimeInterval = 0
+                    if let tracks = self.session?.audioTracks {
+                        for i in 0..<tracks.count {
+                            self.session?.audioTracks[i].startOffset = currentOffset
+                            currentOffset += self.session?.audioTracks[i].duration ?? 0
+                        }
+                        self.duration = currentOffset
                     }
-                    self.duration = currentOffset
+                } else if track.duration > 0 {
+                    logger.error("Ignoring implausible player duration \(itemDur)s for track with server duration \(track.duration)s (possible corrupt local file)")
                 }
             }
         }
