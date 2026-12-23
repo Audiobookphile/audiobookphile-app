@@ -141,8 +141,24 @@ public class BookshelfViewModel {
             self.currentPage = cached.page
             self.hasMorePages = pageSize > 0 && self.books.count < cached.total
             applyFilter()
+            // Stale-while-revalidate: cached books render immediately; the
+            // network refresh below updates them in place. Keeping isLoading
+            // true here would hold spinner states that the user never needs
+            // to see when content is already on screen.
+            isLoading = false
         } else {
             isLoading = true
+        }
+
+        // Continue-listening and the streak are also cached so the Home
+        // cold-start shows real rows instantly instead of dropping the
+        // sections until the network answers.
+        let continueKey = "continue_\(libraryId ?? "default")"
+        if let cachedContinue = await LocalCacheService.shared.load(forKey: continueKey, as: [Book].self), !cachedContinue.isEmpty {
+            self.continueListening = cachedContinue
+        }
+        if isAuthenticated, let cachedStreak = await LocalCacheService.shared.load(forKey: "streak_\(libraryId ?? "default")", as: Int.self), cachedStreak > 0 {
+            self.listeningStreak = cachedStreak
         }
 
         errorMessage = nil
@@ -179,7 +195,11 @@ public class BookshelfViewModel {
 
         // Fetch continue listening independently so failures do not discard library items
         do {
-            self.continueListening = try await service.fetchContinueListening(libraryId: libraryId)
+            let fetched = try await service.fetchContinueListening(libraryId: libraryId)
+            self.continueListening = fetched
+            if !fetched.isEmpty {
+                await LocalCacheService.shared.save(fetched, forKey: continueKey)
+            }
         } catch {
             print("[BookshelfViewModel] Failed to fetch continue listening: \(error)")
         }
@@ -194,7 +214,9 @@ public class BookshelfViewModel {
         // Fetch user listening streak
         if isAuthenticated {
             if let userStats = try? await AudiobookphileAPI.shared.getUserStats() {
-                self.listeningStreak = ListeningStreakCalculator.calculateStreak(sessions: userStats.recentSessions)
+                let streak = ListeningStreakCalculator.calculateStreak(sessions: userStats.recentSessions)
+                self.listeningStreak = streak
+                await LocalCacheService.shared.save(streak, forKey: "streak_\(libraryId ?? "default")")
             }
         } else {
             self.listeningStreak = 3
