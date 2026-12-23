@@ -67,31 +67,39 @@ public class AuthManager {
                 refreshToken: credentials.refreshToken
             )
 
-            // Proactive startup check: If token has expired, refresh before firing hydration requests
+            // Auth state is established from the keychain — drop the loading
+            // flag IMMEDIATELY so cached library content renders on the first
+            // frame. Previously a startup token refresh (one network round
+            // trip) ran BEFORE this line, which held the cold-start skeleton
+            // up for its entire duration.
+            appState.isLoading = false
+
+            // Proactive startup check: if the stored token is expired, refresh
+            // in the background instead of gating first paint. Every API
+            // request already refreshes-and-retries on 401 (handleUnauthorized),
+            // so hydration racing this refresh self-heals.
             if isJWTExpired(credentials.token) && !credentials.refreshToken.isEmpty {
-                print("[AuthManager] Stored token is expired, performing proactive startup refresh...")
-                do {
-                    try await AudiobookphileAPI.shared.refreshTokensFromForeground()
-                    appState.token = await AudiobookphileAPI.shared.accessToken
-                    tokenIssuedAt = Date()
-                    print("[AuthManager] Startup token refresh succeeded.")
-                } catch {
-                    print("[AuthManager] Startup token refresh failed: \(error)")
+                let server = credentials.serverURL
+                print("[AuthManager] Stored token is expired, refreshing in background...")
+                Task { @MainActor in
+                    do {
+                        try await AudiobookphileAPI.shared.refreshTokensFromForeground()
+                        appState.token = await AudiobookphileAPI.shared.accessToken
+                        self.tokenIssuedAt = Date()
+                        // Reconnect the socket with the fresh token.
+                        SocketService.shared.connect(serverAddress: server, token: appState.token)
+                        print("[AuthManager] Background startup refresh succeeded.")
+                    } catch {
+                        print("[AuthManager] Background startup refresh failed: \(error)")
+                    }
                 }
             } else {
                 tokenIssuedAt = Date()
+                SocketService.shared.connect(
+                    serverAddress: credentials.serverURL,
+                    token: appState.token
+                )
             }
-
-            SocketService.shared.connect(
-                serverAddress: credentials.serverURL,
-                token: appState.token
-            )
-
-            // Auth state is established — drop the loading flag before the
-            // data hydration below. The three fetches run concurrently
-            // (previously sequential), and the UI shouldn't sit on a spinner
-            // while they finish.
-            appState.isLoading = false
 
             async let profile: () = hydrateCurrentUser(appState: appState)
             async let preferences: () = hydratePreferences(appState: appState)
