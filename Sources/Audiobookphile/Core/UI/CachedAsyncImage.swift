@@ -15,7 +15,9 @@ import ImageIO
 public enum CoverDecodeBudget {
     /// Mini-player thumbnails and other ~50pt artwork.
     public static let thumbnail: CGFloat = 240
-    /// Grid cells, list rows, continue-listening, and the detail header at 3x.
+    /// Bookshelf grid cells and continue-listening cards (~120-160pt at 3x).
+    public static let grid: CGFloat = 480
+    /// Large detail headers and full-width artwork at 3x.
     public static let standard: CGFloat = 800
     /// Full-screen player artwork (blurred backdrops use standard).
     public static let player: CGFloat = 1600
@@ -44,6 +46,100 @@ nonisolated func downsampledImage(data: Data, maxPixelSize: CGFloat) -> UIImage?
 }
 #endif
 
+/// Stable cache identity for a cover URL. Auth query params rotate whenever the
+/// access token refreshes (`token`, `apikey`), so they must not split cache
+/// entries between launches.
+func canonicalCoverURLString(_ url: URL) -> String {
+    guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+          let items = components.queryItems else {
+        return url.absoluteString
+    }
+    components.queryItems = items.filter { $0.name != "token" && $0.name != "apikey" }
+    return components.url?.absoluteString ?? url.absoluteString
+}
+
+/// Deterministic 64-bit FNV-1a hash — used for on-disk cache file names.
+func coverCacheHash(_ string: String) -> String {
+    var hash: UInt64 = 0xcbf29ce484222325
+    for byte in string.utf8 {
+        hash ^= UInt64(byte)
+        hash = hash &* 0x100000001b3
+    }
+    return String(hash, radix: 16)
+}
+
+#if os(iOS)
+/// Persists raw cover bytes across launches so a cold start can decode real
+/// artwork from disk without waiting on the network (and while offline).
+final class CoverDiskCache: @unchecked Sendable {
+    static let shared = CoverDiskCache()
+
+    private let directory: URL?
+    private let fileManager = FileManager.default
+    private let queue = DispatchQueue(label: "club.foodshare.audiobookphile.cover-disk-cache", qos: .utility)
+    private let maxFiles = 400
+    private let maxTotalBytes: Int64 = 200 * 1024 * 1024
+
+    private init() {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+        let dir = base?.appendingPathComponent("CoverImages", isDirectory: true)
+        directory = dir
+        if let dir {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+    }
+
+    private func fileURL(for url: URL) -> URL? {
+        guard let directory else { return nil }
+        return directory.appendingPathComponent(coverCacheHash(canonicalCoverURLString(url)))
+    }
+
+    func data(for url: URL) -> Data? {
+        guard let fileURL = fileURL(for: url) else { return nil }
+        return try? Data(contentsOf: fileURL)
+    }
+
+    func store(_ data: Data, for url: URL) {
+        queue.async { [self] in
+            guard let fileURL = fileURL(for: url) else { return }
+            try? data.write(to: fileURL, options: .atomic)
+            pruneIfNeeded()
+        }
+    }
+
+    private func pruneIfNeeded() {
+        guard let directory,
+              let files = try? fileManager.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]
+              ) else { return }
+
+        var entries: [(url: URL, modified: Date, size: Int64)] = []
+        var totalBytes: Int64 = 0
+        for url in files {
+            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            let size = Int64(values?.fileSize ?? 0)
+            totalBytes += size
+            entries.append((url, values?.contentModificationDate ?? .distantPast, size))
+        }
+
+        guard entries.count > maxFiles || totalBytes > maxTotalBytes else { return }
+
+        // Evict least-recently-written entries until both the entry-count and
+        // byte budgets are back under their limits.
+        entries.sort { $0.modified < $1.modified }
+        var count = entries.count
+        var bytes = totalBytes
+        for entry in entries {
+            guard count > maxFiles || bytes > maxTotalBytes else { break }
+            try? fileManager.removeItem(at: entry.url)
+            count -= 1
+            bytes -= entry.size
+        }
+    }
+}
+#endif
+
 /// A memory cache for UIImages to prevent flickering when scrolling `AsyncImage`.
 @MainActor
 class ImageMemoryCache {
@@ -58,7 +154,7 @@ class ImageMemoryCache {
     }
 
     private static func key(_ url: URL, maxPixelSize: CGFloat) -> NSURL {
-        NSURL(string: "\(url.absoluteString)#\(Int(maxPixelSize))") ?? (url as NSURL)
+        NSURL(string: "\(canonicalCoverURLString(url))#\(Int(maxPixelSize))") ?? (url as NSURL)
     }
 
     func get(url: URL, maxPixelSize: CGFloat) -> UIImage? {
@@ -81,6 +177,7 @@ class ImageMemoryCache {
     private static let decodeBudgets: [CGFloat] = [
         CoverDecodeBudget.player,
         CoverDecodeBudget.standard,
+        CoverDecodeBudget.grid,
         CoverDecodeBudget.thumbnail,
     ]
 
@@ -118,6 +215,19 @@ class CachedImageLoader {
         self.image = nil
         isLoading = true
 
+        // Disk tier: decode a cover saved on a previous launch off the main
+        // actor so cold-start cards paint real artwork without a fetch.
+        let diskImage: UIImage? = await Task.detached(priority: .userInitiated) {
+            guard let data = CoverDiskCache.shared.data(for: url) else { return nil }
+            return downsampledImage(data: data, maxPixelSize: maxPixelSize) ?? UIImage(data: data)
+        }.value
+        if let diskImage {
+            ImageMemoryCache.shared.set(image: diskImage, for: url, maxPixelSize: maxPixelSize)
+            self.image = Image(uiImage: diskImage)
+            isLoading = false
+            return
+        }
+
         let maxRetries = 6
         var currentAttempt = 0
         var success = false
@@ -128,6 +238,9 @@ class CachedImageLoader {
 
                 if let httpResponse = response as? HTTPURLResponse,
                    httpResponse.statusCode == 200 {
+                    // Persist the raw bytes so the next cold start paints from
+                    // disk; storing is fire-and-forget and never blocks paint.
+                    CoverDiskCache.shared.store(data, for: url)
                     // Decode off the main actor — ImageIO thumbnailing of a
                     // multi-megapixel JPEG is real work and belongs off-frame.
                     let uiImage = await Task.detached(priority: .utility) {

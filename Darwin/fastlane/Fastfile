@@ -20,7 +20,15 @@ lane :assemble do |options|
 end
 
 lane :release do |options|
-  desc "Build and release app"
+  desc "Build and release app (disabled by default; use scripts/distribute.sh)"
+
+  # App Store Connect binary uploads are owned by Xcode Cloud for main, and
+  # manual releases go through scripts/distribute.sh all-production. This lane
+  # is kept only as an explicit escape hatch; it refuses to run unless
+  # FASTLANE_ALLOW_UPLOAD=1 is set.
+  unless ENV["FASTLANE_ALLOW_UPLOAD"] == "1"
+    UI.user_error!("Fastlane binary uploads are disabled. Use scripts/distribute.sh (or set FASTLANE_ALLOW_UPLOAD=1 to override).")
+  end
 
   # see https://docs.fastlane.tools/uploading-app-privacy-details/
   #upload_app_privacy_details_to_app_store(json_path: "fastlane/app_privacy_details.json")
@@ -43,12 +51,14 @@ lane :release_metadata do |options|
   
   get_provisioning_profile(api_key_path: "fastlane/apikey.json")
   
-  # Upload metadata and screenshots using deliver
+  # Upload metadata and screenshots only — never the binary, never submit for
+  # review. App Store submission is a manual step in App Store Connect or via
+  # scripts/distribute.sh all-production --submit-review.
   deliver(
     api_key_path: "fastlane/apikey.json",
     skip_binary_upload: true,
     force: true,
-    submit_for_review: false # Set to true to automatically submit for review
+    submit_for_review: false
   )
 end
 

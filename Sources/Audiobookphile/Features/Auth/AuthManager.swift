@@ -30,7 +30,12 @@ public class AuthManager {
     }
 
     public func checkAuthentication(appState: AppState) async {
-        appState.isLoading = true
+        // A session restored synchronously in AppState.init already satisfied
+        // the first paint; re-raising the loading flag here would flash the
+        // cold-start skeleton over the cached library.
+        if !appState.isAuthenticated {
+            appState.isLoading = true
+        }
 
         // Wire token refresh callback so any refreshed token immediately updates appState and socket
         await AudiobookphileAPI.shared.setOnTokenRefreshed { [weak appState] newToken, _ in
@@ -50,7 +55,7 @@ public class AuthManager {
             // Canonical domain is audiobookphile.app; supabase.co (direct) and
             // vercel.app (legacy) remain valid. Anything else is a stale
             // non-Supabase server entry — clear it rather than crash on it.
-            if !credentials.serverURL.contains("supabase.co") && !credentials.serverURL.contains("vercel.app") && !credentials.serverURL.contains("audiobookphile.app") {
+            if !AppState.isSupportedServerURL(credentials.serverURL) {
                 print("[AuthManager] Found old non-Supabase server credentials. Migrating/Clearing...")
                 logout(appState: appState)
                 appState.isLoading = false
@@ -361,6 +366,7 @@ public class AuthManager {
         SocketService.shared.disconnect()
         appState.isAuthenticated = false
         appState.currentUser = nil
+        try? KeychainManager.shared.clearCredentials()
         appState.libraries = []
         appState.currentLibraryId = nil
         appState.serverURL = ""
@@ -375,6 +381,10 @@ public class AuthManager {
         appState.navigation.showingSettings = false
         appState.navigation.showingStats = false
         UserDefaults.standard.removeObject(forKey: StorageKeys.lastLibraryId)
+        // Drop cached library snapshots so a different account (or a fresh
+        // sign-in on the same server) can never paint the previous user's
+        // books on the next cold start.
+        Task { await LocalCacheService.shared.clearAll() }
     }
 
     // MARK: - Hydration helpers (non-throwing so they can run as `async let`)
@@ -382,6 +392,7 @@ public class AuthManager {
     private func hydrateCurrentUser(appState: AppState) async {
         do {
             appState.currentUser = try await AudiobookphileAPI.shared.getCurrentUserProfile()
+            appState.persistCurrentUser()
         } catch {
             print("[AuthManager] Failed to fetch current user profile: \(error)")
             appState.currentUser = User(
@@ -410,6 +421,7 @@ public class AuthManager {
     private func hydratePreferences(appState: AppState) async {
         do {
             appState.settings = try await AudiobookphileAPI.shared.getPreferences()
+            appState.persistPreferences()
         } catch {
             print("[AuthManager] Failed to fetch preferences: \(error)")
         }

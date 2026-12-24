@@ -18,7 +18,9 @@ if [ -f "$CLI_BIN" ]; then
 fi
 
 # 1. Secret Scan Audit
-FORBIDDEN_PATTERNS="eyJhbGci|sbp_[a-zA-Z0-9]{20,}|SUPABASE_SERVICE_ROLE_KEY=[a-zA-Z0-9]|BEGIN PRIVATE KEY|sk_live_[a-zA-Z0-9]{20,}|AKIA[0-9A-Z]{16}"
+# Includes ZXlKaGJHY2l, the base64 prefix of a JWT header ({"alg":...}), so a
+# base64-obfuscated key cannot slip past the plain-JWT check.
+FORBIDDEN_PATTERNS="eyJhbGci|ZXlKaGJHY2l|sbp_[a-zA-Z0-9]{20,}|SUPABASE_SERVICE_ROLE_KEY=[a-zA-Z0-9]|BEGIN PRIVATE KEY|sk_live_[a-zA-Z0-9]{20,}|AKIA[0-9A-Z]{16}"
 LEAKS=$(grep -r -E -n "$FORBIDDEN_PATTERNS" Sources/ 2>/dev/null | grep -v '\.example' || true)
 if [ -n "$LEAKS" ]; then
     echo "❌ SECURITY AUDIT FAILED: Hardcoded secret/key leak detected:"

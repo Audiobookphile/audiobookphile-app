@@ -28,7 +28,7 @@ public struct ContinueListeningCard: View {
                         if let url = coverURL {
                             ZStack {
                                 // Blurred background
-                                SmartAsyncImage(url: url) { image in
+                                SmartAsyncImage(url: url, maxPixelSize: CoverDecodeBudget.grid) { image in
                                     image
                                         .resizable()
                                         .scaledToFill()
@@ -39,7 +39,7 @@ public struct ContinueListeningCard: View {
                                 .overlay(DesignTokens.Color.surface.opacity(0.4))
 
                                 // Fit image
-                                SmartAsyncImage(url: url) { image in
+                                SmartAsyncImage(url: url, maxPixelSize: CoverDecodeBudget.grid) { image in
                                     image
                                         .resizable()
                                         .scaledToFill()

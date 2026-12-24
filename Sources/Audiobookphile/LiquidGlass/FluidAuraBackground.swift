@@ -24,43 +24,68 @@ public struct FluidAuraBackground: View {
             // Base background based on system theme or custom mood aura color
             (baseColor ?? (colorScheme == .dark ? DesignTokens.Color.background : Color(red: 250/255, green: 249/255, blue: 246/255)))
                 .ignoresSafeArea()
-            
-            // Glowing orbs
+
+            // Glowing orbs rendered as radial gradients instead of live
+            // gaussian blurs. Three large `.blur(radius: 55-85)` layers forced
+            // offscreen render passes every frame while the animation ran
+            // (including the launch frames); radial gradients composite at
+            // near-zero cost and read the same.
             GeometryReader { proxy in
                 let width = proxy.size.width
                 let height = proxy.size.height
-                
+
                 ZStack {
                     Circle()
-                        .fill(primaryOrbColor)
+                        .fill(
+                            RadialGradient(
+                                colors: [primaryOrbColor, primaryOrbColor.opacity(0)],
+                                center: .center,
+                                startRadius: 0,
+                                endRadius: width * 0.42
+                            )
+                        )
                         .frame(width: width * 0.85, height: width * 0.85)
-                        .blur(radius: 85)
                         .offset(x: animate ? width * 0.22 : -width * 0.18,
                                 y: animate ? -height * 0.18 : height * 0.15)
 
                     Circle()
-                        .fill(secondaryOrbColor)
+                        .fill(
+                            RadialGradient(
+                                colors: [secondaryOrbColor, secondaryOrbColor.opacity(0)],
+                                center: .center,
+                                startRadius: 0,
+                                endRadius: width * 0.35
+                            )
+                        )
                         .frame(width: width * 0.7, height: width * 0.7)
-                        .blur(radius: 70)
                         .offset(x: animate ? -width * 0.25 : width * 0.15,
                                 y: animate ? height * 0.25 : -height * 0.12)
 
                     Circle()
-                        .fill(tertiaryOrbColor)
+                        .fill(
+                            RadialGradient(
+                                colors: [tertiaryOrbColor, tertiaryOrbColor.opacity(0)],
+                                center: .center,
+                                startRadius: 0,
+                                endRadius: width * 0.28
+                            )
+                        )
                         .frame(width: width * 0.55, height: width * 0.55)
-                        .blur(radius: 55)
                         .offset(x: animate ? width * 0.08 : -width * 0.12,
                                 y: animate ? height * 0.05 : -height * 0.22)
                 }
-                .saturation(1.35)
             }
-            
-            // Liquid glass noise or overlay layer
+
+            // Soft veil over the orbs. This used to be `.ultraThinMaterial`,
+            // which forced the render server to re-blur the entire animated
+            // backdrop on every frame; a plain low-opacity fill looks the same
+            // and composites without a live backdrop blur.
             Rectangle()
-                .fill(.ultraThinMaterial)
-                .opacity(0.1)
+                .fill(colorScheme == .dark ? Color.black.opacity(0.08) : Color.white.opacity(0.12))
                 .ignoresSafeArea()
         }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
         .onAppear {
             withAnimation(AccessibilitySettings.ambient(.easeInOut(duration: 8.0).repeatForever(autoreverses: true))) {
                 animate = true

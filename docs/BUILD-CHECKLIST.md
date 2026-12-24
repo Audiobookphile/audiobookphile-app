@@ -1,8 +1,16 @@
+> **Historical prototype document.** This checklist predates the current
+> SwiftUI + Skip app layout and references names/paths (e.g.
+> `AudiobookphileClient`, `com.audiobookphile.native`) that do not exist in this
+> repository. For current setup and release steps use the root `README.md`, the
+> repo-root `VERSION` file, `scripts/verify-build-config.sh`, Xcode Cloud, and
+> `scripts/distribute.sh`.
+
 # ✅ iOS App Build Checklist - Complete Reference
 
 ## 🎯 Everything Needed to Ship in 3-5 Days
 
-This is your master checklist. Follow it step-by-step, and you WILL have a working app.
+This is a historical planning checklist. Follow it step-by-step only if you are
+reading it as background on how the app was originally prototyped.
 
 ---
 

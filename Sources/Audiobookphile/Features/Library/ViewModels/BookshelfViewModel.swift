@@ -115,59 +115,183 @@ public class BookshelfViewModel {
     }
 
     private var customService: LibraryServiceProtocol?
+    private var loadedLibraryId: String?
+    private var loadGeneration = 0
 
     public init(service: LibraryServiceProtocol? = nil) {
         self.customService = service
+        // Warm the view model from the on-disk snapshot synchronously so the
+        // very first rendered frame already shows the user's own books.
+        if service == nil {
+            preloadCachedLibrary()
+        }
     }
 
     public struct BookshelfCacheData: Codable, Sendable {
         public let books: [Book]
         public let total: Int
         public let page: Int
+        /// When this snapshot was fetched; drives the SWR freshness window so
+        /// quick tab switches don't re-hit the network.
+        public let fetchedAt: Date?
+
+        public init(books: [Book], total: Int, page: Int, fetchedAt: Date? = nil) {
+            self.books = books
+            self.total = total
+            self.page = page
+            self.fetchedAt = fetchedAt
+        }
     }
 
-    public func loadLibrary(libraryId: String?, isAuthenticated: Bool, sort: String = "addedAt", desc: Bool = true) async {
-        let cacheKey = "bookshelf_\(libraryId ?? "default")_\(sort)_\(desc)"
+    /// A snapshot younger than this is served from cache without a network
+    /// refresh. Explicit refresh (pull-to-refresh) bypasses it.
+    private static let cacheFreshnessWindow: TimeInterval = 15
+
+    private func cacheKey(libraryId: String?, sort: String, desc: Bool) -> String {
+        "bookshelf_\(libraryId ?? "default")_\(sort)_\(desc)"
+    }
+
+    private func preloadCachedLibrary() {
+        let libraryId = AppState.shared.currentLibraryId
+        let key = cacheKey(libraryId: libraryId, sort: currentSort, desc: currentDesc)
+        if let cached = LocalCacheService.shared.loadSync(forKey: key, as: BookshelfCacheData.self), !cached.books.isEmpty {
+            books = cached.books
+            totalBooksCount = cached.total
+            currentPage = cached.page
+            hasMorePages = pageSize > 0 && books.count < cached.total
+            loadedLibraryId = libraryId
+            applyFilter()
+            isLoading = false
+        }
+        if let cachedContinue = LocalCacheService.shared.loadSync(forKey: "continue_\(libraryId ?? "default")", as: [Book].self), !cachedContinue.isEmpty {
+            continueListening = cachedContinue
+        }
+        if let cachedSeries = LocalCacheService.shared.loadSync(forKey: "continueSeries_\(libraryId ?? "default")", as: [Book].self), !cachedSeries.isEmpty {
+            continueSeries = cachedSeries
+        }
+        if AppState.shared.isAuthenticated,
+           let cachedStreak = LocalCacheService.shared.loadSync(forKey: "streak_\(libraryId ?? "default")", as: Int.self),
+           cachedStreak > 0 {
+            listeningStreak = cachedStreak
+        }
+    }
+
+    private func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        let nsError = error as NSError
+        return nsError.domain == "NSURLErrorDomain" && nsError.code == -999
+    }
+
+    public func loadLibrary(libraryId: String?, isAuthenticated: Bool, sort: String = "addedAt", desc: Bool = true, forceRefresh: Bool = false) async {
+        let cacheKey = cacheKey(libraryId: libraryId, sort: sort, desc: desc)
+        let continueKey = "continue_\(libraryId ?? "default")"
+        let continueSeriesKey = "continueSeries_\(libraryId ?? "default")"
+        let streakKey = "streak_\(libraryId ?? "default")"
+
+        loadGeneration += 1
+        let generation = loadGeneration
 
         self.currentPage = 0
         self.currentSort = sort
         self.currentDesc = desc
         self.selectedSort = BookshelfSortOption.from(sort: sort, desc: desc)
+        self.errorMessage = nil
 
-        // Instantly populate from disk cache if available for smooth navigation
-        if let cached = await LocalCacheService.shared.load(forKey: cacheKey, as: BookshelfCacheData.self), !cached.books.isEmpty {
+        // Never fabricate demo data in the live app. MockLibraryService is
+        // only used when a service is explicitly injected (previews/tests);
+        // an unauthenticated cold start shows the empty/connect state.
+        guard isAuthenticated || customService != nil else {
+            books = []
+            filteredBooks = []
+            continueListening = []
+            continueSeries = []
+            listeningStreak = 0
+            totalBooksCount = 0
+            hasMorePages = false
+            loadedLibraryId = libraryId
+            isLoading = false
+            return
+        }
+
+        // Switching libraries must not leave the previous library's books on
+        // screen while the new one loads.
+        if loadedLibraryId != libraryId {
+            loadedLibraryId = libraryId
+            books = []
+            filteredBooks = []
+            continueListening = []
+            continueSeries = []
+            totalBooksCount = 0
+            currentPage = 0
+            hasMorePages = false
+            listeningStreak = 0
+            isLoading = true
+        }
+
+        // Synchronous disk snapshot: paints real books on the first frame and
+        // serves as the stale-while-revalidate copy while the refresh runs.
+        var servedFreshCache = false
+        if let cached = LocalCacheService.shared.loadSync(forKey: cacheKey, as: BookshelfCacheData.self), !cached.books.isEmpty {
             self.books = cached.books
             self.totalBooksCount = cached.total
             self.currentPage = cached.page
             self.hasMorePages = pageSize > 0 && self.books.count < cached.total
             applyFilter()
-            // Stale-while-revalidate: cached books render immediately; the
-            // network refresh below updates them in place. Keeping isLoading
-            // true here would hold spinner states that the user never needs
-            // to see when content is already on screen.
             isLoading = false
-        } else {
+            if customService == nil, !forceRefresh, let fetchedAt = cached.fetchedAt,
+               Date().timeIntervalSince(fetchedAt) < Self.cacheFreshnessWindow {
+                servedFreshCache = true
+            }
+        } else if books.isEmpty {
             isLoading = true
         }
 
-        // Continue-listening and the streak are also cached so the Home
-        // cold-start shows real rows instantly instead of dropping the
-        // sections until the network answers.
-        let continueKey = "continue_\(libraryId ?? "default")"
-        if let cachedContinue = await LocalCacheService.shared.load(forKey: continueKey, as: [Book].self), !cachedContinue.isEmpty {
+        if let cachedContinue = LocalCacheService.shared.loadSync(forKey: continueKey, as: [Book].self), !cachedContinue.isEmpty {
             self.continueListening = cachedContinue
         }
-        if isAuthenticated, let cachedStreak = await LocalCacheService.shared.load(forKey: "streak_\(libraryId ?? "default")", as: Int.self), cachedStreak > 0 {
+        if let cachedSeries = LocalCacheService.shared.loadSync(forKey: continueSeriesKey, as: [Book].self), !cachedSeries.isEmpty {
+            self.continueSeries = cachedSeries
+        }
+        if isAuthenticated, let cachedStreak = LocalCacheService.shared.loadSync(forKey: streakKey, as: Int.self), cachedStreak > 0 {
             self.listeningStreak = cachedStreak
         }
-
-        errorMessage = nil
-
-        let service = customService ?? (isAuthenticated ? LiveLibraryService() : MockLibraryService())
 
         // Sync current library from AppState
         if let id = libraryId {
             self.currentLibrary = AppState.shared.libraries.first { $0.id == id }
+        }
+
+        // Fresh cache: render instantly and skip the redundant network pass
+        // (e.g. switching Home ↔ Library within the freshness window).
+        if servedFreshCache {
+            return
+        }
+
+        let service: LibraryServiceProtocol = customService ?? LiveLibraryService()
+        if customService == nil, isAuthenticated {
+            let authToken = AppState.shared.token
+            let base = AppState.shared.serverURL
+            await AudiobookphileAPI.shared.ensureConfigured(serverURL: base, token: authToken)
+        }
+
+        // Kick off the secondary fetches immediately so they overlap with the
+        // books page request instead of adding round trips after it. The
+        // personalized shelves call is coalesced by PersonalizedShelfCache, so
+        // continue-listening and continue-series share one network request.
+        let continueTask = Task { @MainActor in
+            try await service.fetchContinueListening(libraryId: libraryId)
+        }
+        let seriesTask = Task { @MainActor in
+            try await service.fetchContinueSeries(libraryId: libraryId)
+        }
+        let statsTask: Task<UserStatsData?, Never> = Task { @MainActor in
+            guard isAuthenticated else { return nil }
+            return try? await AudiobookphileAPI.shared.getUserStats()
+        }
+        defer {
+            continueTask.cancel()
+            seriesTask.cancel()
+            statsTask.cancel()
         }
 
         do {
@@ -178,6 +302,7 @@ public class BookshelfViewModel {
                 sort: sort,
                 desc: desc
             )
+            guard generation == loadGeneration, !Task.isCancelled else { return }
 
             self.books = response.results
             self.totalBooksCount = response.total
@@ -185,47 +310,64 @@ public class BookshelfViewModel {
             self.hasMorePages = pageSize > 0 && self.books.count < response.total
             self.errorMessage = nil
             applyFilter()
-            
-            let cacheData = BookshelfCacheData(books: response.results, total: response.total, page: 0)
+
+            let cacheData = BookshelfCacheData(books: response.results, total: response.total, page: 0, fetchedAt: Date())
             await LocalCacheService.shared.save(cacheData, forKey: cacheKey)
         } catch {
+            if Task.isCancelled || isCancellation(error) || generation != loadGeneration { return }
             print("[BookshelfViewModel] Failed to load library items: \(error)")
-            self.errorMessage = error.localizedDescription
+            // Stale-while-revalidate: keep real cached books on screen when a
+            // refresh fails (offline / server hiccup); only surface an error
+            // when there is nothing to show.
+            if self.books.isEmpty {
+                self.errorMessage = error.localizedDescription
+            }
         }
+
+        guard generation == loadGeneration, !Task.isCancelled else { return }
 
         // Fetch continue listening independently so failures do not discard library items
         do {
-            let fetched = try await service.fetchContinueListening(libraryId: libraryId)
+            let fetched = try await continueTask.value
+            guard generation == loadGeneration, !Task.isCancelled else { return }
             self.continueListening = fetched
-            if !fetched.isEmpty {
-                await LocalCacheService.shared.save(fetched, forKey: continueKey)
-            }
+            await LocalCacheService.shared.save(fetched, forKey: continueKey)
         } catch {
-            print("[BookshelfViewModel] Failed to fetch continue listening: \(error)")
+            if !Task.isCancelled && !isCancellation(error) {
+                print("[BookshelfViewModel] Failed to fetch continue listening: \(error)")
+            }
         }
+
+        guard generation == loadGeneration, !Task.isCancelled else { return }
 
         // Fetch continue series independently so failures do not discard library items
         do {
-            self.continueSeries = try await service.fetchContinueSeries(libraryId: libraryId)
+            let fetched = try await seriesTask.value
+            guard generation == loadGeneration, !Task.isCancelled else { return }
+            self.continueSeries = fetched
+            await LocalCacheService.shared.save(fetched, forKey: continueSeriesKey)
         } catch {
-            print("[BookshelfViewModel] Failed to fetch continue series: \(error)")
-        }
-
-        // Fetch user listening streak
-        if isAuthenticated {
-            if let userStats = try? await AudiobookphileAPI.shared.getUserStats() {
-                let streak = ListeningStreakCalculator.calculateStreak(sessions: userStats.recentSessions)
-                self.listeningStreak = streak
-                await LocalCacheService.shared.save(streak, forKey: "streak_\(libraryId ?? "default")")
+            if !Task.isCancelled && !isCancellation(error) {
+                print("[BookshelfViewModel] Failed to fetch continue series: \(error)")
             }
-        } else {
-            self.listeningStreak = 3
         }
 
+        guard generation == loadGeneration, !Task.isCancelled else { return }
+
+        // Listening streak (never invent one)
+        if let userStats = await statsTask.value {
+            guard generation == loadGeneration, !Task.isCancelled else { return }
+            let streak = ListeningStreakCalculator.calculateStreak(sessions: userStats.recentSessions)
+            self.listeningStreak = streak
+            await LocalCacheService.shared.save(streak, forKey: streakKey)
+        }
+
+        guard generation == loadGeneration, !Task.isCancelled else { return }
         isLoading = false
     }
 
     public func loadNextPageIfNeeded(currentBook book: Book, libraryId: String?, isAuthenticated: Bool) async {
+        guard isAuthenticated || customService != nil else { return }
         guard hasMorePages, !isLoadingNextPage, !isLoading else { return }
 
         // Trigger loading when reaching within 6 books of the end of the loaded list
@@ -237,7 +379,7 @@ public class BookshelfViewModel {
         isLoadingNextPage = true
         let nextPage = currentPage + 1
 
-        let service = customService ?? (isAuthenticated ? LiveLibraryService() : MockLibraryService())
+        let service: LibraryServiceProtocol = customService ?? LiveLibraryService()
 
         do {
             let response = try await service.fetchPaginatedLibraryItems(
@@ -257,6 +399,17 @@ public class BookshelfViewModel {
                 self.currentPage = nextPage
                 self.totalBooksCount = response.total
                 applyFilter()
+                // Keep the on-disk snapshot in step with the pages the user
+                // has already scrolled through, so the next cold start can
+                // restore the whole loaded shelf.
+                let key = cacheKey(libraryId: libraryId, sort: currentSort, desc: currentDesc)
+                let snapshot = BookshelfCacheData(
+                    books: self.books,
+                    total: response.total,
+                    page: nextPage,
+                    fetchedAt: Date()
+                )
+                await LocalCacheService.shared.save(snapshot, forKey: key)
             }
 
             self.hasMorePages = pageSize > 0 && self.books.count < response.total
@@ -314,7 +467,6 @@ public class BookshelfViewModel {
     }
 
     public func count(for filter: BookshelfFilter) -> Int {
-        let downloadedIds = Set(DownloadService.shared.downloads.filter { $0.status == .completed }.map { $0.libraryItemId })
         switch filter {
         case .all:
             return books.count
@@ -331,6 +483,7 @@ public class BookshelfViewModel {
         case .finished:
             return books.filter { $0.userMediaProgress?.isFinished == true }.count
         case .downloaded:
+            let downloadedIds = Set(DownloadService.shared.downloads.filter { $0.status == .completed }.map { $0.libraryItemId })
             return books.filter { downloadedIds.contains($0.id) }.count
         case .series:
             return books.filter {
@@ -343,7 +496,6 @@ public class BookshelfViewModel {
     }
 
     public func applyFilter() {
-        let downloadedIds = Set(DownloadService.shared.downloads.filter { $0.status == .completed }.map { $0.libraryItemId })
         var result = books
 
         // 1. Filter by category
@@ -363,6 +515,9 @@ public class BookshelfViewModel {
         case .finished:
             result = result.filter { $0.userMediaProgress?.isFinished == true }
         case .downloaded:
+            // Only touch DownloadService (disk index) when this filter is active
+            // — it used to be loaded on every cold-start preload.
+            let downloadedIds = Set(DownloadService.shared.downloads.filter { $0.status == .completed }.map { $0.libraryItemId })
             result = result.filter { downloadedIds.contains($0.id) }
         case .series:
             result = result.filter {
@@ -388,7 +543,7 @@ public class BookshelfViewModel {
     }
 
     public func refresh(libraryId: String?, isAuthenticated: Bool) async {
-        await loadLibrary(libraryId: libraryId, isAuthenticated: isAuthenticated, sort: currentSort, desc: currentDesc)
+        await loadLibrary(libraryId: libraryId, isAuthenticated: isAuthenticated, sort: currentSort, desc: currentDesc, forceRefresh: true)
     }
 
     public func selectBook(_ book: Book) {
@@ -427,9 +582,13 @@ public class BookshelfViewModel {
 public struct LibraryLoadTrigger: Equatable {
     public let libraryId: String?
     public let isAuthenticated: Bool
-    
-    public init(libraryId: String?, isAuthenticated: Bool) {
+    /// False while the session restore is still in flight, so views never fire
+    /// a load with the placeholder `isAuthenticated = false` state.
+    public let authResolved: Bool
+
+    public init(libraryId: String?, isAuthenticated: Bool, authResolved: Bool = true) {
         self.libraryId = libraryId
         self.isAuthenticated = isAuthenticated
+        self.authResolved = authResolved
     }
 }

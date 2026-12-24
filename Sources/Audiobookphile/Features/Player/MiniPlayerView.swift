@@ -32,9 +32,11 @@ public struct MiniPlayerView: View {
                             .resizable()
                             .scaledToFill()
                     } placeholder: {
-                        Image("BookPlaceholder", bundle: .module)
-                            .resizable()
-                            .scaledToFill()
+                        ZStack {
+                            DesignTokens.Color.surface.opacity(0.2)
+                            Image(systemName: "book.closed.fill")
+                                .foregroundStyle(DesignTokens.Color.foreground.opacity(0.4))
+                        }
                     }
                 }
                 .clipped()

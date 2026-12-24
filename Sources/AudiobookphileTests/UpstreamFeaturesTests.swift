@@ -525,13 +525,104 @@ final class UpstreamFeaturesTests: XCTestCase {
         XCTAssertTrue(vm.playlists.isEmpty)
 
         await vm.loadData(libraryId: "mock-lib", isAuthenticated: false, type: .collections)
-        XCTAssertFalse(vm.collections.isEmpty)
-        XCTAssertEqual(vm.collections.first?.name, "Award Winners")
-        XCTAssertEqual(vm.collections.first?.books?.count, 3)
+        // Signed-out sessions must never fabricate demo collections/playlists.
+        XCTAssertTrue(vm.collections.isEmpty)
+        XCTAssertTrue(vm.playlists.isEmpty)
+        XCTAssertFalse(vm.isLoading)
 
         await vm.loadData(libraryId: "mock-lib", isAuthenticated: false, type: .playlists)
-        XCTAssertFalse(vm.playlists.isEmpty)
-        XCTAssertEqual(vm.playlists.first?.name, "Favorites")
+        XCTAssertTrue(vm.playlists.isEmpty)
+        XCTAssertFalse(vm.isLoading)
+
+        await vm.loadData(libraryId: nil, isAuthenticated: true, type: .series)
+        XCTAssertTrue(vm.series.isEmpty)
+        XCTAssertFalse(vm.isLoading)
+    }
+
+    func testBookshelfNeverFabricatesBooksWhenSignedOut() async throws {
+        // No injected service: the production path. Signed out (or still
+        // restoring) must stay empty instead of painting MockLibraryService's
+        // fake books/Unsplash covers for a beat.
+        let vm = BookshelfViewModel()
+        await vm.loadLibrary(libraryId: "no-mock-lib", isAuthenticated: false)
+
+        XCTAssertTrue(vm.books.isEmpty)
+        XCTAssertTrue(vm.filteredBooks.isEmpty)
+        XCTAssertTrue(vm.continueListening.isEmpty)
+        XCTAssertTrue(vm.continueSeries.isEmpty)
+        XCTAssertEqual(vm.listeningStreak, 0)
+        XCTAssertFalse(vm.isLoading)
+        XCTAssertNil(vm.errorMessage)
+    }
+
+    func testLocalCacheServiceSynchronousPreloadRoundTrip() async throws {
+        let service = LocalCacheService.shared
+        let key = "startup_preload_test_key"
+        let payload = ["one", "two", "three"]
+
+        await service.save(payload, forKey: key)
+        // The synchronous preload path (used on the first cold-start frame)
+        // must return the same value the async load would.
+        let syncLoaded = service.loadSync(forKey: key, as: [String].self)
+        XCTAssertEqual(syncLoaded, payload)
+
+        await service.clear(forKey: key)
+        XCTAssertNil(service.loadSync(forKey: key, as: [String].self))
+    }
+
+    func testBookshelfCacheDataDecodesLegacySnapshotWithoutTimestamp() throws {
+        let legacy = "{\"books\":[],\"total\":3,\"page\":0}"
+        let decoded = try JSONDecoder().decode(
+            BookshelfViewModel.BookshelfCacheData.self,
+            from: Data(legacy.utf8)
+        )
+        XCTAssertEqual(decoded.total, 3)
+        XCTAssertEqual(decoded.page, 0)
+        XCTAssertNil(decoded.fetchedAt)
+
+        let stamped = BookshelfViewModel.BookshelfCacheData(books: [], total: 1, page: 0, fetchedAt: Date())
+        let roundTrip = try JSONDecoder().decode(
+            BookshelfViewModel.BookshelfCacheData.self,
+            from: JSONEncoder().encode(stamped)
+        )
+        XCTAssertNotNil(roundTrip.fetchedAt)
+    }
+
+    func testPersonalizedShelfCacheCoalescesRepeatedFetches() async throws {
+        let cache = PersonalizedShelfCache()
+        let counter = ShelfFetchCounter()
+        let shelf = PersonalizedShelf(
+            id: "continue-listening",
+            label: "Continue Listening",
+            labelStringKey: "LabelContinueListening",
+            type: "book",
+            entities: [],
+            total: 0
+        )
+
+        let first = try await cache.shelves(libraryId: "cache-test-lib") {
+            await counter.increment()
+            return [shelf]
+        }
+        let second = try await cache.shelves(libraryId: "cache-test-lib") {
+            await counter.increment()
+            return [shelf]
+        }
+
+        XCTAssertEqual(first.count, 1)
+        XCTAssertEqual(second.count, 1)
+        let fetchCount = await counter.value
+        XCTAssertEqual(fetchCount, 1)
+    }
+
+    func testCoverCacheKeyIgnoresRotatingAuthParams() throws {
+        let first = URL(string: "https://example.supabase.co/cover/item?id=42&width=400&token=abc&apikey=one&ts=7")!
+        let second = URL(string: "https://example.supabase.co/cover/item?id=42&width=400&token=zzz&apikey=two&ts=7")!
+        let otherItem = URL(string: "https://example.supabase.co/cover/item?id=43&width=400&token=abc&ts=7")!
+
+        XCTAssertEqual(canonicalCoverURLString(first), canonicalCoverURLString(second))
+        XCTAssertNotEqual(canonicalCoverURLString(first), canonicalCoverURLString(otherItem))
+        XCTAssertFalse(canonicalCoverURLString(first).contains("token="))
     }
 
     func testBookshelfFilterAndMultiCriteriaSorting() async throws {
@@ -1543,4 +1634,11 @@ final class UpstreamFeaturesTests: XCTestCase {
         let timestampedUrl = vm.shareURL(for: book, withTimestamp: true)
         XCTAssertTrue(timestampedUrl.contains("/library/default/item/book-cosmere-101?t=360"))
     }
+}
+
+@MainActor
+private final class ShelfFetchCounter {
+    private var count = 0
+    func increment() { count += 1 }
+    var value: Int { count }
 }

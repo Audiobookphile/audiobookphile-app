@@ -44,9 +44,89 @@ public class AppState {
     }
 
     public init() {
+        restoreCachedSession()
         Task {
             await checkAuthentication()
         }
+    }
+
+    /// Synchronous cold-start fast path. Restoring the last library id and the
+    /// keychain session before the first render lets the cached library paint
+    /// on frame one instead of waiting for AuthManager's async hops or for
+    /// `fetchLibraries()` to answer over the network. `checkAuthentication()`
+    /// still runs right after and reconciles everything (including logging out
+    /// an unsupported server or a rejected refresh token).
+    private func restoreCachedSession() {
+        if let storedLibraryId = UserDefaults.standard.string(forKey: StorageKeys.lastLibraryId),
+           !storedLibraryId.isEmpty {
+            currentLibraryId = storedLibraryId
+        }
+
+        if let credentials = try? KeychainManager.shared.loadCredentials(),
+           AppState.isSupportedServerURL(credentials.serverURL) {
+            serverURL = credentials.serverURL
+            token = credentials.token
+            isAuthenticated = true
+            isLoading = false
+
+            // Restore the last-known library list and preferences from disk so
+            // the library selector and theme are right on frame one, without
+            // waiting for the hydration requests.
+            if let cachedLibraries = LocalCacheService.shared.loadSync(
+                forKey: AppState.librariesCacheKey(serverURL: credentials.serverURL),
+                as: [Library].self
+            ), !cachedLibraries.isEmpty {
+                libraries = cachedLibraries
+            }
+            if let cachedSettings = LocalCacheService.shared.loadSync(
+                forKey: AppState.preferencesCacheKey(serverURL: credentials.serverURL),
+                as: AppSettings.self
+            ) {
+                settings = cachedSettings
+            }
+            if let cachedUser = LocalCacheService.shared.loadSync(
+                forKey: AppState.userCacheKey(serverURL: credentials.serverURL),
+                as: User.self
+            ) {
+                currentUser = cachedUser
+            }
+        }
+    }
+
+    nonisolated static func userCacheKey(serverURL: String) -> String {
+        "user_\(coverCacheHash(serverURL.isEmpty ? "default" : serverURL))"
+    }
+
+    public func persistCurrentUser() {
+        guard let user = currentUser else { return }
+        let key = AppState.userCacheKey(serverURL: serverURL)
+        Task {
+            await LocalCacheService.shared.save(user, forKey: key)
+        }
+    }
+
+    nonisolated static func librariesCacheKey(serverURL: String) -> String {
+        "libraries_\(coverCacheHash(serverURL.isEmpty ? "default" : serverURL))"
+    }
+
+    nonisolated static func preferencesCacheKey(serverURL: String) -> String {
+        "preferences_\(coverCacheHash(serverURL.isEmpty ? "default" : serverURL))"
+    }
+
+    /// Persists the current settings so the next cold start paints the right
+    /// theme/jump values immediately.
+    public func persistPreferences() {
+        let key = AppState.preferencesCacheKey(serverURL: serverURL)
+        let snapshot = settings
+        Task {
+            await LocalCacheService.shared.save(snapshot, forKey: key)
+        }
+    }
+
+    /// Canonical server domains: audiobookphile.app; supabase.co (direct) and
+    /// vercel.app (legacy) remain valid.
+    public static func isSupportedServerURL(_ url: String) -> Bool {
+        url.contains("supabase.co") || url.contains("vercel.app") || url.contains("audiobookphile.app")
     }
 
         public func checkAuthentication() async {
@@ -64,6 +144,9 @@ public class AppState {
         do {
             let fetched = try await AudiobookphileAPI.shared.getLibraries()
             self.libraries = fetched
+            if !fetched.isEmpty {
+                await LocalCacheService.shared.save(fetched, forKey: AppState.librariesCacheKey(serverURL: self.serverURL))
+            }
             
             // Validate that currentLibraryId still exists in the fetched libraries
             if let libId = self.currentLibraryId, !fetched.contains(where: { $0.id == libId }) {
@@ -129,6 +212,7 @@ public class AppState {
     public func updateSettings(_ newSettings: AppSettings) {
         self.settings = newSettings
         DesignTokens.Haptics.isEnabled = newSettings.hapticsEnabled
+        persistPreferences()
         Task {
             do {
                 _ = try await AudiobookphileAPI.shared.updatePreferences(newSettings)
