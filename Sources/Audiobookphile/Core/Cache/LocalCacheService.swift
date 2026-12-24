@@ -55,17 +55,49 @@ public actor LocalCacheService {
 
     private init() {
         let fm = FileManager.default
+        let dir: URL
         if let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first {
-            cacheDirectory = docs.appendingPathComponent("AppCache", isDirectory: true)
-            try? fm.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+            dir = docs.appendingPathComponent("AppCache", isDirectory: true)
+            try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
             // Library snapshots are rebuildable cache data: keep them out of
             // iCloud/iTunes backups while still surviving OS cache purges.
-            var dirURL = cacheDirectory
+            var dirURL = dir
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
             try? dirURL.setResourceValues(values)
         } else {
-            cacheDirectory = URL(fileURLWithPath: NSTemporaryDirectory())
+            dir = URL(fileURLWithPath: NSTemporaryDirectory())
+        }
+        cacheDirectory = dir
+        // Background hygiene: prune snapshots that are old or beyond the
+        // retention budget so the cache never grows without bound.
+        Task.detached(priority: .utility) {
+            LocalCacheService.pruneStaleEntries(in: dir)
+        }
+    }
+
+    private nonisolated static func pruneStaleEntries(in directory: URL) {
+        let fm = FileManager.default
+        let keys: [URLResourceKey] = [.contentModificationDateKey]
+        guard let files = try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys) else { return }
+        let now = Date()
+        let maxAge: TimeInterval = 30 * 24 * 60 * 60
+        var kept: [(url: URL, modified: Date)] = []
+        for url in files {
+            guard url.pathExtension == "json" else { continue }
+            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            if now.timeIntervalSince(modified) > maxAge {
+                try? fm.removeItem(at: url)
+            } else {
+                kept.append((url, modified))
+            }
+        }
+        let maxEntries = 400
+        if kept.count > maxEntries {
+            kept.sort { $0.modified < $1.modified }
+            for entry in kept.prefix(kept.count - maxEntries) {
+                try? fm.removeItem(at: entry.url)
+            }
         }
     }
 
