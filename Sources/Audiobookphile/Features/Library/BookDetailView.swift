@@ -119,16 +119,7 @@ public struct BookDetailView: View {
     // MARK: - Loading State
 
     private var loadingState: some View {
-        VStack(spacing: 20) {
-            Spacer(minLength: 100)
-            ProgressView()
-                .tint(DesignTokens.Color.accent)
-                .scaleEffect(1.5)
-            Text("Fetching book details...")
-                .font(.headline)
-                .foregroundStyle(DesignTokens.Color.foreground.opacity(0.8))
-            Spacer(minLength: 100)
-        }
+        BookDetailSkeletonView()
     }
 
     // MARK: - Error State

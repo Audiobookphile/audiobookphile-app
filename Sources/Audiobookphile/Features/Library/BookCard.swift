@@ -169,7 +169,7 @@ public struct BookCard: View {
                 .aspectRatio(aspectRatio, contentMode: .fit)
                 .background {
                     if let url = coverURL {
-                        SmartAsyncImage(url: url) { image in
+                        SmartAsyncImage(url: url, maxPixelSize: CoverDecodeBudget.grid) { image in
                             image
                                 .resizable()
                                 .scaledToFill()
@@ -184,7 +184,7 @@ public struct BookCard: View {
                 }
                 .overlay {
                     if let url = coverURL {
-                        SmartAsyncImage(url: url) { image in
+                        SmartAsyncImage(url: url, maxPixelSize: CoverDecodeBudget.grid) { image in
                             image
                                 .resizable()
                                 .scaledToFill()

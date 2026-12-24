@@ -30,6 +30,7 @@ default.profraw
 .swiftpm
 .build/
 build/
+*.xcarchive/
 DerivedData/
 xcuserdata/
 xcodebuild*.log

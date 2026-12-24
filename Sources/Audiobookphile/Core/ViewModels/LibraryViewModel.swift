@@ -67,14 +67,23 @@ public final class LibraryViewModel: BaseViewModel {
 
     // MARK: - Loading
 
-    /// Loads the books of the current library. When not authenticated, a
-    /// mock service is used so previews and onboarding stay usable.
+    /// Loads the books of the current library. Signed-out sessions stay empty
+    /// (the connect sheet owns that state) — no demo/fake books are fabricated.
     public func load(isAuthenticated: Bool) async {
         let libraryId = selectedLibraryId
+        guard isAuthenticated else {
+            books = []
+            filteredBooks = []
+            continueListening = []
+            errorMessage = nil
+            isLoading = false
+            return
+        }
+
         isLoading = true
         errorMessage = nil
 
-        let activeService = isAuthenticated ? service : MockLibraryService()
+        let activeService = service
         do {
             let response = try await activeService.fetchPaginatedLibraryItems(
                 libraryId: libraryId,

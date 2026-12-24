@@ -1,5 +1,70 @@
 import Foundation
 
+/// Coalesces the `/personalized` shelf request used by both continue-listening
+/// and continue-series. Both used to hit the same endpoint back-to-back on
+/// every refresh; a short-lived cache + in-flight task sharing cuts that to a
+/// single request.
+actor PersonalizedShelfCache {
+    static let shared = PersonalizedShelfCache()
+
+    private var entries: [String: (fetchedAt: Date, shelves: [PersonalizedShelf])] = [:]
+    private var inFlight: [String: Task<[PersonalizedShelf], Error>] = [:]
+    private let ttl: TimeInterval = 2.0
+
+    func shelves(
+        libraryId: String,
+        fetch: @escaping @Sendable () async throws -> [PersonalizedShelf]
+    ) async throws -> [PersonalizedShelf] {
+        if let entry = entries[libraryId], Date().timeIntervalSince(entry.fetchedAt) < ttl {
+            return entry.shelves
+        }
+        if let task = inFlight[libraryId] {
+            return try await task.value
+        }
+        let task = Task { try await fetch() }
+        inFlight[libraryId] = task
+        do {
+            let shelves = try await task.value
+            inFlight[libraryId] = nil
+            entries[libraryId] = (Date(), shelves)
+            return shelves
+        } catch {
+            inFlight[libraryId] = nil
+            throw error
+        }
+    }
+
+    func invalidate(libraryId: String? = nil) {
+        if let libraryId {
+            entries.removeValue(forKey: libraryId)
+        } else {
+            entries.removeAll()
+        }
+    }
+}
+
+/// Shares an in-flight page request between callers that ask for the same page
+/// at the same time (e.g. Home and Library both refreshing on a fast tab
+/// switch). No result caching here — SWR freshness handles that.
+actor LibraryItemsRequestCoalescer {
+    static let shared = LibraryItemsRequestCoalescer()
+
+    private var inFlight: [String: Task<LibraryItemsResponse, Error>] = [:]
+
+    func coalesce(
+        key: String,
+        fetch: @escaping @Sendable () async throws -> LibraryItemsResponse
+    ) async throws -> LibraryItemsResponse {
+        if let existing = inFlight[key] {
+            return try await existing.value
+        }
+        let task = Task { try await fetch() }
+        inFlight[key] = task
+        defer { inFlight[key] = nil }
+        return try await task.value
+    }
+}
+
 @MainActor
 public protocol LibraryServiceProtocol {
     func fetchLibraryItems(libraryId: String?) async throws -> [Book]
@@ -32,7 +97,10 @@ public class LiveLibraryService: LibraryServiceProtocol {
         guard let libId = libraryId else {
             throw APIError.invalidResponse
         }
-        return try await AudiobookphileAPI.shared.getLibraryItems(libraryId: libId, limit: limit, page: page, sort: sort, desc: desc)
+        let key = "\(libId)|\(page)|\(limit ?? 0)|\(sort)|\(desc)"
+        return try await LibraryItemsRequestCoalescer.shared.coalesce(key: key) {
+            try await AudiobookphileAPI.shared.getLibraryItems(libraryId: libId, limit: limit, page: page, sort: sort, desc: desc)
+        }
     }
 
     public func smartSortLibrary(libraryId: String?, criteria: String = "chronological reading order") async throws -> [String] {
@@ -49,11 +117,17 @@ public class LiveLibraryService: LibraryServiceProtocol {
         return try await AudiobookphileAPI.shared.deduplicateLibraryItems(libraryId: libId)
     }
 
+    private func personalizedShelves(libraryId: String) async throws -> [PersonalizedShelf] {
+        try await PersonalizedShelfCache.shared.shelves(libraryId: libraryId) {
+            try await AudiobookphileAPI.shared.getLibraryPersonalized(libraryId: libraryId)
+        }
+    }
+
     public func fetchContinueListening(libraryId: String?) async throws -> [Book] {
         guard let libId = libraryId else {
             return []
         }
-        let shelves = try await AudiobookphileAPI.shared.getLibraryPersonalized(libraryId: libId)
+        let shelves = try await personalizedShelves(libraryId: libId)
         return shelves.first { $0.id == "continue-listening" }?.entities ?? []
     }
 
@@ -61,7 +135,7 @@ public class LiveLibraryService: LibraryServiceProtocol {
         guard let libId = libraryId else {
             return []
         }
-        let shelves = try await AudiobookphileAPI.shared.getLibraryPersonalized(libraryId: libId)
+        let shelves = try await personalizedShelves(libraryId: libId)
         return shelves.first { $0.id == "continue-series" }?.entities ?? []
     }
 

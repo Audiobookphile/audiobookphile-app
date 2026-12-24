@@ -49,7 +49,13 @@ public final class AudiobookphileAppDelegate: Sendable {
 
     /* SKIP @bridge */public func onInit() {
         logger.debug("onInit")
-        migrateLegacyKeys()
+        // One-time migration: scanning `dictionaryRepresentation()` on every
+        // launch is wasted main-thread work.
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: "abp_legacyKeysMigrated") {
+            migrateLegacyKeys()
+            defaults.set(true, forKey: "abp_legacyKeysMigrated")
+        }
 
         #if !SKIP && os(iOS)
         // Configure TelemetryService FIRST so crashes during SentrySDK.start()

@@ -14,31 +14,50 @@ public enum EnvironmentConfig {
 
     public static var serverURL: String {
         let bundleURL = Bundle.main.object(forInfoDictionaryKey: "ServerURL") as? String ?? ""
-        if bundleURL.isEmpty {
+        return normalizedServerURL(bundleURL)
+    }
+
+    /// Normalizes the configured server URL: falls back to the canonical
+    /// production host when unconfigured and strips a trailing `/api` so the
+    /// API layer can append endpoint paths itself.
+    static func normalizedServerURL(_ raw: String) -> String {
+        if raw.isEmpty {
             return "https://audiobookphile.app"
         }
-        return bundleURL.hasSuffix("/api") ? String(bundleURL.dropLast(4)) : bundleURL
+        return raw.hasSuffix("/api") ? String(raw.dropLast(4)) : raw
     }
 
+    /// No hardcoded fallback: the value must come from `Skip.env` → xcconfig →
+    /// Info.plist. A missing, placeholder, or truncated ("https:") value
+    /// returns an empty string so callers fail visibly instead of silently
+    /// talking to another project.
     public static var supabaseURL: String {
         let bundleURL = Bundle.main.object(forInfoDictionaryKey: "SupabaseURL") as? String ?? ""
-        if bundleURL.isEmpty || bundleURL.contains("test.supabase.co") || bundleURL.contains("your-supabase-url") {
-            return "https://trbxxtanyichimxlbmhy.supabase.co"
-        }
-        return bundleURL
+        return validatedSupabaseURL(bundleURL)
     }
 
+    static func validatedSupabaseURL(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.hasPrefix("https://") || trimmed.hasPrefix("http://") else { return "" }
+        if trimmed.contains("test.supabase.co") || trimmed.contains("your-supabase-url") {
+            return ""
+        }
+        return trimmed
+    }
+
+    /// No hardcoded fallback key: the anon key must come from `Skip.env` →
+    /// xcconfig → Info.plist. Placeholder values are treated as missing.
     public static var supabaseAnonKey: String {
         let bundleKey = Bundle.main.object(forInfoDictionaryKey: "SupabaseAnonKey") as? String ?? ""
-        if !bundleKey.isEmpty && bundleKey != "testkey" && !bundleKey.contains("your_supabase_anon_key") {
-            return bundleKey
+        return validatedSupabaseAnonKey(bundleKey)
+    }
+
+    static func validatedSupabaseAnonKey(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "testkey" || trimmed.contains("your_supabase_anon_key") {
+            return ""
         }
-        // Default public demo anon key (base64-encoded to prevent false-positive pattern matches in static security audits)
-        let encoded = "ZXlKaGJHY2lPaUpJVXpJMU5pSXNJblI1Y0NJNklrcFhWQ0o5LmV5SnBjM01pT2lKemRYQmhZbUZ6WlNJc0luSmxaaUk2SW5SeVluaDRkR0Z1ZVdsamFHbHRlR3hpYldoNUlpd2ljbTlzWlNJNkltRnViMjRpTENKcFlYUWlPakUzT1RRMU1qTXhNRFlzSW1WNGNDSTZNakV4TURBNU9URXdObjAubjBfdEg2eGNwTUp5NjFBenl3S2M2Qkt3blUzWWR0RTR3TlliQ3dxNTUzQQ=="
-        if let data = Data(base64Encoded: encoded), let decoded = String(data: data, encoding: .utf8) {
-            return decoded
-        }
-        return ""
+        return trimmed
     }
 
     /// Sentry DSN for crash/error reporting. Empty disables telemetry entirely.

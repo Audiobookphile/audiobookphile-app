@@ -2,6 +2,8 @@
 
 Audiobookphile is a premium, serverless audiobook and podcast client that connects to the Audiobookphile ecosystem.
 
+The marketing version has a single source of truth: the repo-root `VERSION` file. Xcode Cloud reads it in `Darwin/ci_scripts/ci_post_clone.sh`; manual releases in `scripts/distribute.sh` read the same file and verify the archive/IPA version before uploading. To release a new version, update `VERSION` (and keep `Skip.env.example` in sync for local development).
+
 This mobile application is built natively for both **iOS** and **Android** using **Swift** and the [Skip framework](https://skip.dev). Skip allows us to write the app completely in Swift and SwiftUI, and it transpiles the logic and UI into native Kotlin/Compose for Android, providing a unified codebase with true native performance on both platforms.
 
 <img alt="Screenshot" src="assets/audiobooth-audiobooks-player.png" />
@@ -64,9 +66,10 @@ To ensure your TestFlight builds are properly code-signed and connected to the c
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Your Supabase publishable anonymous key |
 | `TEAM_ID` | Your 10-character Apple Developer Team ID (Required for code signing) |
 | `PRODUCT_BUNDLE_IDENTIFIER` | Your app's Bundle ID (e.g. `club.yourdomain.audiobookphile`) |
+| `API_SERVER_URL` | Optional. API origin (defaults to `https://audiobookphile.app/api`). |
 | `SENTRY_DSN` | Optional. Enables crash/error reporting (Settings → opt-out toggle). Leave unset to ship without telemetry. |
 
-If these are not set, the build will use generic fallback values which will cause code signing to fail.
+If `NEXT_PUBLIC_SUPABASE_URL` or `NEXT_PUBLIC_SUPABASE_ANON_KEY` are missing, `ci_post_clone.sh` fails the build instead of falling back to a hardcoded project. `MARKETING_VERSION` comes from `VERSION`, and `CURRENT_PROJECT_VERSION` comes from Xcode Cloud's `CI_BUILD_NUMBER`. App Store Connect uploads on `main` are owned by Xcode Cloud; for manual TestFlight/production releases use `scripts/distribute.sh all-testflight` or `all-production`.
 
 ## UI Tests (Maestro)
 

@@ -121,8 +121,10 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
 
     private init() {
         #if os(iOS)
-        engine.reconfigureAudioSession()
-        
+        // Audio session activation is deferred to play(): calling
+        // setCategory/setActive during the first render cost launch time and
+        // stole audio focus from other apps before the user pressed play.
+
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.syncManager.syncProgressImmediately(getSessionData: { [weak self] in

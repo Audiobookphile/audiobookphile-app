@@ -237,16 +237,7 @@ public struct SeriesDetailView: View {
             }
 
             if viewModel.isLoading {
-                VStack(spacing: 12) {
-                    ProgressView()
-                        .tint(Color.accentColor)
-                    Text("Loading series sequence...")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 28)
-                .glassCard(cornerRadius: 16)
+                BookshelfSkeletonView(isList: true)
             } else if viewModel.books.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "books.vertical")

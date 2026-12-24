@@ -50,11 +50,21 @@ public struct StatsView: View {
                         statsLoadingSkeleton
                     } else if let error = errorMessage, libraryStats == nil && userStats == nil {
                         errorView(error)
-                    } else {
-                        if selectedTab == .myListening {
+                    } else if selectedTab == .myListening {
+                        if userStats != nil {
                             myListeningContent
+                        } else if let error = errorMessage {
+                            errorView(error)
                         } else {
+                            statsUnavailableView("No listening activity yet.")
+                        }
+                    } else {
+                        if libraryStats != nil {
                             libraryOverviewContent
+                        } else if let error = errorMessage {
+                            errorView(error)
+                        } else {
+                            statsUnavailableView("No library stats available yet.")
                         }
                     }
 
@@ -110,7 +120,9 @@ public struct StatsView: View {
 
     @ViewBuilder
     private var myListeningContent: some View {
-        let stats = userStats ?? fallbackUserStats
+        // Empty (not fabricated) stats keep the layout stable if the user has
+        // no listening history yet.
+        let stats = userStats ?? UserStatsData(mediaProgress: [], recentSessions: [])
         let streak = calculateStreak(sessions: stats.recentSessions)
         let totalSeconds = calculateTotalListeningSeconds(sessions: stats.recentSessions, progress: stats.mediaProgress)
         let finishedCount = stats.mediaProgress.filter { $0.isFinished == true }.count
@@ -633,6 +645,24 @@ public struct StatsView: View {
     // MARK: - Error View
 
     @ViewBuilder
+    private func statsUnavailableView(_ message: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "chart.bar")
+                .font(.system(size: 36))
+                .foregroundStyle(.secondary)
+            Text(message)
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Retry") {
+                Task { await loadStats() }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.appPrimary)
+        }
+        .padding(32)
+    }
+
     private func errorView(_ message: String) -> some View {
         VStack(spacing: 16) {
             Image(systemName: "exclamationmark.triangle")
@@ -750,76 +780,39 @@ public struct StatsView: View {
         isLoading = true
         errorMessage = nil
 
-        let libraryId = appState.currentLibraryId ?? "mock-lib"
+        guard appState.isAuthenticated else {
+            libraryStats = nil
+            userStats = nil
+            errorMessage = "Connect to your server to see listening stats."
+            isLoading = false
+            return
+        }
 
-        if appState.isAuthenticated {
+        var lastError: Error?
+
+        if let libraryId = appState.currentLibraryId {
             do {
                 self.libraryStats = try await AudiobookphileAPI.shared.getLibraryStats(libraryId: libraryId)
             } catch {
+                if Task.isCancelled || error is CancellationError { return }
                 print("[StatsView] Failed to fetch live library stats: \(error)")
-                self.libraryStats = try? await MockLibraryService().fetchLibraryStats(libraryId: libraryId)
+                lastError = error
             }
+        }
 
-            do {
-                self.userStats = try await AudiobookphileAPI.shared.getUserStats()
-            } catch {
-                print("[StatsView] Failed to fetch live user stats: \(error)")
-                self.userStats = fallbackUserStats
-            }
-        } else {
-            self.libraryStats = try? await MockLibraryService().fetchLibraryStats(libraryId: libraryId)
-            self.userStats = fallbackUserStats
+        do {
+            self.userStats = try await AudiobookphileAPI.shared.getUserStats()
+        } catch {
+            if Task.isCancelled || error is CancellationError { return }
+            print("[StatsView] Failed to fetch live user stats: \(error)")
+            lastError = error
+        }
+
+        if libraryStats == nil && userStats == nil {
+            errorMessage = lastError?.localizedDescription ?? "No listening stats available yet."
         }
 
         isLoading = false
-    }
-
-    private var fallbackUserStats: UserStatsData {
-        let calendar = Calendar.current
-        let today = Date()
-        let formatter = Formatters.isoDay
-
-        let sessions = (0..<7).map { dayOffset -> PlaybackSessionRow in
-            let date = calendar.date(byAdding: .day, value: -dayOffset, to: today) ?? today
-            let time = Double([4200, 3600, 5400, 1800, 4800, 7200, 3000][dayOffset])
-            let titles = ["Project Hail Mary", "The Way of Kings", "Dune", "Project Hail Mary", "Atomic Habits", "The Way of Kings", "Dune"]
-            let authors = ["Andy Weir", "Brandon Sanderson", "Frank Herbert", "Andy Weir", "James Clear", "Brandon Sanderson", "Frank Herbert"]
-            return PlaybackSessionRow(
-                id: "mock-sess-\(dayOffset)",
-                displayTitle: titles[dayOffset],
-                displayAuthor: authors[dayOffset],
-                timeListening: time,
-                sessionDate: formatter.string(from: date),
-                updatedAt: date
-            )
-        }
-
-        let progress = [
-            MediaProgressRow(
-                id: "prog-1",
-                libraryItemId: "mock-book-1",
-                duration: 57600,
-                progress: 38400,
-                isFinished: false,
-                finishedAt: nil,
-                lastUpdate: today,
-                startedAt: calendar.date(byAdding: .day, value: -10, to: today),
-                title: "Project Hail Mary"
-            ),
-            MediaProgressRow(
-                id: "prog-2",
-                libraryItemId: "mock-book-2",
-                duration: 72000,
-                progress: 72000,
-                isFinished: true,
-                finishedAt: calendar.date(byAdding: .day, value: -2, to: today),
-                lastUpdate: today,
-                startedAt: calendar.date(byAdding: .day, value: -20, to: today),
-                title: "The Way of Kings"
-            )
-        ]
-
-        return UserStatsData(mediaProgress: progress, recentSessions: sessions)
     }
 
     // MARK: - Formatters

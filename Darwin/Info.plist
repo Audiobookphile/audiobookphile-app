@@ -12,6 +12,14 @@
     <string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key>
     <string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>ServerURL</key>
+    <string>$(API_SERVER_URL)</string>
+    <key>SupabaseURL</key>
+    <string>$(NEXT_PUBLIC_SUPABASE_URL)</string>
+    <key>SupabaseAnonKey</key>
+    <string>$(NEXT_PUBLIC_SUPABASE_ANON_KEY)</string>
+    <key>SentryDSN</key>
+    <string>$(SENTRY_DSN)</string>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -37,6 +45,11 @@
     <dict>
         <key>NSAllowsArbitraryLoads</key>
         <false/>
+    </dict>
+    <key>UILaunchScreen</key>
+    <dict>
+        <key>UIColorName</key>
+        <string>LaunchBackground</string>
     </dict>
 </dict>
 </plist>

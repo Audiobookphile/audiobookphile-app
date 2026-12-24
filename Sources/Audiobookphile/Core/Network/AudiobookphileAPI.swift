@@ -105,6 +105,17 @@ public actor AudiobookphileAPI {
         }
     }
 
+    /// Fills in the base URL/token from a synchronously restored session so the
+    /// very first cached-library refresh can hit the network before
+    /// `AuthManager`'s async configure completes. A no-op once configured, so
+    /// the later full configure (with refresh token) always wins.
+    public func ensureConfigured(serverURL: String, token: String) {
+        guard baseURL.isEmpty, !serverURL.isEmpty else { return }
+        self.baseURL = serverURL.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        self.accessToken = token
+        self.isAuthenticated = !token.isEmpty
+    }
+
     /// Send a magic link sign-in email for the iOS client
     public func sendMagicLink(email: String, client: String = "ios", serverURL: String? = nil) async throws {
         if let serverURL {
@@ -1626,6 +1637,35 @@ public final class KeychainManager: Sendable {
     public static let shared = KeychainManager()
     private init() {}
 
+    // Process-wide cache: AppState.init restores the session synchronously and
+    // AuthManager then asks again a few milliseconds later. Serving the second
+    // lookup from memory removes a redundant Keychain round trip from launch.
+    struct CachedCredentials: Sendable {
+        let serverURL: String
+        let token: String
+        let refreshToken: Swift.String
+    }
+    private static let cacheLock = NSLock()
+    nonisolated(unsafe) private static var cachedCredentials: CachedCredentials?
+
+    private static func cached() -> CachedCredentials? {
+        cacheLock.lock()
+        defer { cacheLock.unlock() }
+        return cachedCredentials
+    }
+
+    private static func storeCache(_ value: CachedCredentials) {
+        cacheLock.lock()
+        cachedCredentials = value
+        cacheLock.unlock()
+    }
+
+    private static func clearCache() {
+        cacheLock.lock()
+        cachedCredentials = nil
+        cacheLock.unlock()
+    }
+
     private let serverURLKey = "abp_serverURL"
     private let tokenKey = "abp_token"
     private let refreshTokenKey = "abp_refreshToken"
@@ -1658,6 +1698,7 @@ public final class KeychainManager: Sendable {
         guard status == errSecSuccess else {
             throw KeychainError.saveFailed
         }
+        KeychainManager.storeCache(KeychainManager.CachedCredentials(serverURL: serverURL, token: token, refreshToken: refreshToken))
         #else
         // Android: plain SharedPreferences, via Skip's AndroidUserDefaults.
         //
@@ -1681,10 +1722,14 @@ public final class KeychainManager: Sendable {
         UserDefaults.standard.set(serverURL, forKey: serverURLKey)
         UserDefaults.standard.set(token, forKey: tokenKey)
         UserDefaults.standard.set(refreshToken, forKey: refreshTokenKey)
+        KeychainManager.storeCache(KeychainManager.CachedCredentials(serverURL: serverURL, token: token, refreshToken: refreshToken))
         #endif
     }
 
     public func loadCredentials() throws -> (serverURL: String, token: String, refreshToken: String)? {
+        if let cached = KeychainManager.cached() {
+            return (cached.serverURL, cached.token, cached.refreshToken)
+        }
         #if !SKIP && !os(Android)
         // iOS Keychain Retrieval
         let query: [String: Any] = [
@@ -1706,7 +1751,9 @@ public final class KeychainManager: Sendable {
             return nil
         }
 
-        return (serverURL, token, credentials["refreshToken"] ?? "")
+        let resolved = KeychainManager.CachedCredentials(serverURL: serverURL, token: token, refreshToken: credentials["refreshToken"] ?? "")
+        KeychainManager.storeCache(resolved)
+        return (resolved.serverURL, resolved.token, resolved.refreshToken)
         #else
         // Plain SharedPreferences -- see the note on the write path above for why
         // this is not secure storage and what has to change.
@@ -1715,7 +1762,9 @@ public final class KeychainManager: Sendable {
             return nil
         }
         let refreshToken = UserDefaults.standard.string(forKey: refreshTokenKey) ?? ""
-        return (serverURL, token, refreshToken)
+        let resolved = KeychainManager.CachedCredentials(serverURL: serverURL, token: token, refreshToken: refreshToken)
+        KeychainManager.storeCache(resolved)
+        return (resolved.serverURL, resolved.token, resolved.refreshToken)
         #endif
     }
 
@@ -1732,6 +1781,7 @@ public final class KeychainManager: Sendable {
         UserDefaults.standard.removeObject(forKey: tokenKey)
         UserDefaults.standard.removeObject(forKey: refreshTokenKey)
         #endif
+        KeychainManager.clearCache()
     }
 
     public enum KeychainError: Error {

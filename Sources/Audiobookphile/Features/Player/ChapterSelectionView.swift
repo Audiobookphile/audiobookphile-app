@@ -237,6 +237,7 @@ public struct ChapterSelectionView: View {
                                         .foregroundStyle(Color.appPrimary)
                                 }
                                 .help("Jump to Playing Chapter")
+                                .accessibilityLabel("Jump to Playing Chapter")
                             }
                         }
                     }

@@ -2,12 +2,14 @@
 copyright "#{Time.now.year}"
 
 force(true) # Skip HTML report verification
-automatic_release(true)
+# Never auto-release or auto-submit: App Store submissions are a manual,
+# deliberate action (scripts/distribute.sh --submit-review or App Store Connect).
+automatic_release(false)
 skip_screenshots(false)
 precheck_include_in_app_purchases(false)
 
 #skip_binary_upload(true)
-submit_for_review(true)
+submit_for_review(false)
 
 submission_information({
     add_id_info_serves_ads: false,

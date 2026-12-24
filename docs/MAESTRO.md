@@ -40,16 +40,16 @@ first and reference `${output.server}` / `${output.email}` /
 `${output.password}`.
 
 The runner also patches runtime config into the built app's `Info.plist`
-(`ServerURL`, `SupabaseURL`, `SupabaseAnonKey`, then re-signs ad hoc). This
-cannot go through `Skip.env`: xcconfig treats `//` as a comment, so URLs
-truncate to `http:` and the local placeholder anon key (`testkey`) gets baked
-instead — the app then sends a garbage `apikey` and every login 401s.
+(`ServerURL`, `SupabaseURL`, `SupabaseAnonKey`, then re-signs ad hoc) so the
+test build points at the local web `.env.local` backend.
 
-**Do not add `ServerURL` to `Skip.env` or `ci_post_clone.sh` to work around a
-pre-fill problem** — that is the same `//`-in-xcconfig trap, one step removed
-from where it is already documented. The Info.plist patch in `run.sh` is the
-supported route, and it re-signs the app afterwards, which a `Skip.env` change
-would not.
+`Skip.env` itself can carry these values: xcconfig treats `//` as a comment, so
+URLs must be written with an empty variable between the slashes
+(`https:/$()/host/path`, which xcconfig resolves to `https://host/path`). The
+example file and `ci_post_clone.sh` already write them that way, and
+`scripts/verify-build-config.sh` fails CI if a value ever resolves to `https:`
+or an empty string. The `run.sh` plist patch stays as the way to override the
+values for a local Maestro run without editing `Skip.env`.
 
 Because the server field is usually **already filled in** by that patch, the
 login flows only type the URL when it is actually empty. They test for the

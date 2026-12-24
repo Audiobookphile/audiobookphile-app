@@ -24,7 +24,28 @@ public class AuthorDetailViewModel {
     public init(authorName: String, libraryId: String?, service: LibraryServiceProtocol? = nil) {
         self.authorName = authorName
         self.libraryId = libraryId
-        self.service = service ?? (AppState.shared.isAuthenticated ? LiveLibraryService() : MockLibraryService())
+        // Live service only: demo data is injected explicitly by previews/tests.
+        self.service = service ?? LiveLibraryService()
+        if service == nil {
+            preloadCache()
+        }
+    }
+
+    private struct CacheData: Codable, Sendable {
+        let books: [Book]
+        let summary: AuthorSummary?
+    }
+
+    private var cacheKey: String {
+        "author_\(coverCacheHash("\(libraryId ?? "default")|\(authorName)"))"
+    }
+
+    private func preloadCache() {
+        guard let cached = LocalCacheService.shared.loadSync(forKey: cacheKey, as: CacheData.self),
+              !cached.books.isEmpty else { return }
+        books = cached.books
+        authorSummary = cached.summary
+        isLoading = false
     }
 
     public var totalDuration: TimeInterval {
@@ -55,21 +76,31 @@ public class AuthorDetailViewModel {
     }
 
     public func loadAuthor() async {
-        isLoading = true
+        if books.isEmpty {
+            isLoading = true
+        }
         errorMessage = nil
 
         do {
             let booksResult = try await service.fetchBooksByAuthor(authorName: authorName, libraryId: libraryId)
             let authorsResult = try await service.fetchAuthors(libraryId: libraryId, page: 0, sort: "name")
+            guard !Task.isCancelled else { return }
 
-            self.books = booksResult
-            self.authorSummary = authorsResult.authors.first {
+            let summary = authorsResult.authors.first {
                 $0.name.localizedCaseInsensitiveCompare(authorName) == .orderedSame ||
                 $0.name.localizedCaseInsensitiveContains(authorName)
             }
+            self.books = booksResult
+            self.authorSummary = summary
             self.isLoading = false
+            if !booksResult.isEmpty {
+                await LocalCacheService.shared.save(CacheData(books: booksResult, summary: summary), forKey: cacheKey)
+            }
         } catch {
-            self.errorMessage = error.localizedDescription
+            if Task.isCancelled || error is CancellationError { return }
+            if books.isEmpty {
+                self.errorMessage = error.localizedDescription
+            }
             self.isLoading = false
         }
     }
