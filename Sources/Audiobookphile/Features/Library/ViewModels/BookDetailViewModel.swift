@@ -29,36 +29,55 @@ public class BookDetailViewModel {
 
     public init(book: Book) {
         self.book = book
+        // Stale-while-revalidate: open the detail screen instantly with the
+        // last known snapshot — or the summary we already have from the grid —
+        // then refresh the full record from the network in the background.
+        if let cached = LocalCacheService.shared.loadSync(forKey: "book_\(book.id)", as: Book.self) {
+            self.detailedBook = cached
+        } else {
+            self.detailedBook = book
+        }
+        self.isLoading = false
     }
 
     public func fetchDetails(appState: AppState) async {
-        isLoading = true
+        if detailedBook == nil {
+            isLoading = true
+        }
         do {
             let detailed = try await AudiobookphileAPI.shared.getLibraryItem(id: book.id)
+            guard !Task.isCancelled else { return }
             self.detailedBook = detailed
+            self.isLoading = false
+            await LocalCacheService.shared.save(detailed, forKey: "book_\(book.id)")
+
+            // Refresh colour, similar books and series continuity concurrently
+            // so opening a detail screen isn't a chain of round trips.
+            async let similarRequest: [Book]? = try? await AudiobookphileAPI.shared.getSimilarItems(itemId: book.id)
             if let coverUrl = appState.getCoverURL(itemId: detailed.id, width: 600, updatedAt: detailed.updatedAt) {
                 await colorLoader.loadColor(from: coverUrl)
             }
-            // Fetch Similar Books in parallel or sequentially
-            let similar = try? await AudiobookphileAPI.shared.getSimilarItems(itemId: book.id)
-            if let similar {
-                self.similarBooks = similar
-            }
-
-            // Fetch Series Continuity if book belongs to a series
             if let sName = detailed.seriesName ?? book.seriesName, !sName.isEmpty {
                 await loadSeriesContinuity(seriesName: sName, currentBookId: detailed.id)
             }
+            if let similar = await similarRequest {
+                self.similarBooks = similar
+            }
         } catch {
+            if Task.isCancelled || error is CancellationError { return }
             print("[BookDetailViewModel] Error fetching detailed metadata: \(error)")
-            playbackError = error.localizedDescription
-            showPlaybackError = true
+            // Keep showing the cached/summary detail when offline instead of alerting.
+            if detailedBook == nil {
+                playbackError = error.localizedDescription
+                showPlaybackError = true
+            }
         }
         isLoading = false
     }
 
     public func loadSeriesContinuity(seriesName: String, currentBookId: String) async {
-        let service: LibraryServiceProtocol = AppState.shared.isAuthenticated ? LiveLibraryService() : MockLibraryService()
+        guard AppState.shared.isAuthenticated else { return }
+        let service: LibraryServiceProtocol = LiveLibraryService()
         let libId = detailedBook?.libraryId ?? book.libraryId
         do {
             let seriesBooks = try await service.fetchBooksBySeries(seriesName: seriesName, libraryId: libId)

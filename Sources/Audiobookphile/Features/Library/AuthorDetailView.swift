@@ -275,16 +275,7 @@ public struct AuthorDetailView: View {
             }
 
             if viewModel.isLoading {
-                VStack(spacing: 12) {
-                    ProgressView()
-                        .tint(Color.accentColor)
-                    Text("Loading author audiobooks...")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 28)
-                .glassCard(cornerRadius: 16)
+                BookshelfSkeletonView(isList: true)
             } else if viewModel.books.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "books.vertical")

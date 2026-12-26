@@ -11,7 +11,7 @@ Audiobookphile App is built natively in **Swift** and **SwiftUI**, compiled for 
 - **iOS Target**: Native Swift, AVFoundation, iOS Liquid Glass design, Dynamic Island, Lock Screen widgets, Siri App Intents.
 - **Android Target**: Native Kotlin / Jetpack Compose via Skip transpilation.
 - **Backend**: Connects directly to the serverless Audiobookphile Supabase backend and Backblaze B2 streaming storage.
-- **Production Status**: Version `1.0` (Build `302`) in App Store Connect (`WAITING_FOR_REVIEW`).
+- **Release Versioning**: Marketing version lives in `VERSION` at the repo root; App Store Connect uploads are produced by Xcode Cloud, manual releases use `scripts/distribute.sh`.
 
 ---
 
@@ -23,7 +23,7 @@ Audiobookphile App is built natively in **Swift** and **SwiftUI**, compiled for 
 - [**Critical Features Review (`CRITICAL-FEATURES-REVIEW.md`)**](./CRITICAL-FEATURES-REVIEW.md) - Audio engine features, chapter marks, bookmarking, and offline download caching.
 - [**UI/UX Benchmark & Liquid Glass (`UI-UX-BENCHMARK.md`)**](./UI-UX-BENCHMARK.md) - Design standards, spring physics, dynamic cover art palette extraction, and glassmorphism.
 - [**Native iOS Quickstart (`native-ios-quickstart.md`)**](./native-ios-quickstart.md) - Local development setup, Xcode schemes, and simulator workflows.
-- [**Build & Release Checklist (`BUILD-CHECKLIST.md`)**](./BUILD-CHECKLIST.md) - Pre-release validation, App Store Connect distribution, and signing.
+- [**Build & Release Checklist (`BUILD-CHECKLIST.md`)**](./BUILD-CHECKLIST.md) - Historical prototype build plan (superseded by `README.md`, `VERSION`, and `scripts/distribute.sh`).
 - [**Maestro E2E Testing (`MAESTRO.md`)**](./MAESTRO.md) - Automated end-to-end user flows and testing commands.
 
 ---

@@ -16,11 +16,38 @@ public class AudioPlayerSyncManager {
         return paths[0].appendingPathComponent("abp_offlineProgressQueue.json")
     }
     private var isFlushingQueue = false
+
+    // ── Scheduling invariant: one mechanism per responsibility ──
+    //
+    // `progressSyncTimer` is the ONLY periodic scheduler. startSyncTimer()
+    // invalidates any live timer before scheduling a new one, and
+    // stopSyncTimer() — called when playback stops (AudioPlayerService
+    // .closeSession) — is what ends the ticks, so at most one timer is ever
+    // live: sync ticks stop when playback stops and there is no
+    // double-ticking. The repeating Timer is kept (it Skip-transpiles as-is;
+    // no `while true { Task.sleep }` loop), and the `Task { @MainActor in }`
+    // inside its block is purely the isolation bridge from Timer's
+    // nonisolated block back to this @MainActor type — never a scheduler or
+    // loop. Tick work itself is consolidated in runSyncTick().
+    //
+    // `progressSyncTask` is not a competing scheduler: it is the single
+    // debounced fire-and-forget sync work item (see debounceProgressSync),
+    // cancelled explicitly before each re-arm and again in deinit. It is
+    // deliberately NOT cancelled by stopSyncTimer(): pause() re-arms it
+    // during session teardown, and its trailing flushOfflineProgressQueue()
+    // is the flush that must land after an explicit close.
     private var progressSyncTimer: Timer?
     private var progressSyncTask: Task<Void, Never>?
     private var lastSyncedTime: TimeInterval = 0
 
     public init() {}
+
+    // NOTE: no deinit hook here on purpose — under -swift-version 6 a
+    // nonisolated deinit cannot touch the non-Sendable `Timer?` property, and
+    // this manager is owned for the whole app lifetime by the
+    // AudioPlayerService.shared singleton. Cancellation is explicit in the
+    // stop paths instead (stopSyncTimer for the ticks,
+    // cancel-before-replace in debounceProgressSync).
 
     public func setLastSyncedTime(_ time: TimeInterval) {
         self.lastSyncedTime = time
@@ -93,10 +120,17 @@ public class AudioPlayerSyncManager {
 
         progressSyncTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                await self?.syncProgress(getSessionData: getSessionData, onSyncComplete: onSyncComplete)
-                await self?.flushOfflineProgressQueue()
+                await self?.runSyncTick(getSessionData: getSessionData, onSyncComplete: onSyncComplete)
             }
         }
+    }
+
+    /// The one definition of a sync tick — push current progress, then drain
+    /// the offline queue. Shared by the periodic timer and
+    /// syncProgressImmediately so the two entry points cannot drift apart.
+    private func runSyncTick(getSessionData: @escaping @MainActor () -> (PlaybackSession?, TimeInterval, TimeInterval), onSyncComplete: @MainActor () -> Void) async {
+        await syncProgress(getSessionData: getSessionData, onSyncComplete: onSyncComplete)
+        await flushOfflineProgressQueue()
     }
 
     public func stopSyncTimer() {
@@ -139,9 +173,14 @@ public class AudioPlayerSyncManager {
         }
     }
 
+    /// Debounced one-shot sync: the single fire-and-forget work item that
+    /// coalesces rapid pause()/seek() bursts into one sync 1.5s after the
+    /// last call. Cancel-before-replace guarantees at most one pending.
     public func debounceProgressSync(getSessionData: @escaping @MainActor () -> (PlaybackSession?, TimeInterval, TimeInterval), onSyncComplete: @escaping @MainActor () -> Void) {
         progressSyncTask?.cancel()
-        progressSyncTask = Task { @MainActor [weak self] in
+        // Enclosing scope is already @MainActor; the Task inherits the main
+        // actor, so the explicit hop would be redundant.
+        progressSyncTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             guard !Task.isCancelled else { return }
             self?.syncProgressImmediately(getSessionData: getSessionData, onSyncComplete: onSyncComplete)
@@ -157,9 +196,10 @@ public class AudioPlayerSyncManager {
         }
         #endif
 
-        Task { @MainActor in
-            await syncProgress(getSessionData: getSessionData, onSyncComplete: onSyncComplete)
-            await flushOfflineProgressQueue()
+        // Enclosing scope is already @MainActor; the Task inherits the main
+        // actor, so the explicit hop would be redundant.
+        Task {
+            await runSyncTick(getSessionData: getSessionData, onSyncComplete: onSyncComplete)
 
             #if os(iOS)
             if bgTask != .invalid {

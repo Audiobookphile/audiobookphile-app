@@ -1,0 +1,66 @@
+name: CI Watchdog (un-dispatched runs)
+
+# GitHub's scheduler has no queue-timeout: a run can sit in "queued" for a
+# very long time with ZERO jobs ever created (hosted-runner capacity, or a
+# busy shared host never dispatching). Nothing inside the run can retry that
+# state — the workflow_run failure trigger never fires because the run never
+# reaches failure.
+#
+# This watchdog scans recent runs and, when a PR run has been queued for more
+# than 20 minutes without a single job existing, cancels it and immediately
+# re-runs it once (run_attempt caps at 2 so a permanently starved PR cannot
+# spin forever — the second attempt is left for a human).
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: write
+
+jobs:
+  requeue-undispatched-runs:
+    name: Requeue Runs Whose Jobs Were Never Created
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Find and requeue stuck PR runs
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          # Candidates: PR-triggered, first attempt, not yet 6 hours old,
+          # and queued for longer than the 20-minute dispatch budget.
+          CUTOFF="$(date -u -d '20 minutes ago' +%Y-%m-%dT%H:%M:%SZ)"
+          HORIZON="$(date -u -d '6 hours ago' +%Y-%m-%dT%H:%M:%SZ)"
+          echo "Dispatch budget: created <= $CUTOFF ; horizon: >= $HORIZON"
+
+          # ISO-8601 UTC strings compare correctly lexicographically, so the
+          # little '>' helper below is a plain string test under [[ ]].
+          LIST_URL="repos/$REPO/actions/runs?event=pull_request&status=queued&created%3E%3D$HORIZON&per_page=50"
+          RUN_IDS="$(gh api "$LIST_URL" --paginate --jq '.workflow_runs[] | select(.run_attempt == 1) | .id')"
+          [ -z "$RUN_IDS" ] && { echo "No stale queued runs."; exit 0; }
+
+          for RUN_ID in $RUN_IDS; do
+            CREATED="$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '.created_at')"
+            if [[ "$CREATED" > "$CUTOFF" ]]; then
+              echo "run $RUN_ID queued since $CREATED — within the 20-minute dispatch budget; left alone."
+              continue
+            fi
+            JOBS="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" --jq '.total_count')"
+            if [[ "$JOBS" -ne 0 ]]; then
+              echo "run $RUN_ID queued since $CREATED but has $JOBS job(s) — left alone."
+              continue
+            fi
+            echo "run $RUN_ID queued since $CREATED with zero jobs — cancel + requeue once."
+            gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/cancel" || true
+            sleep 10
+            if gh run rerun "$RUN_ID" -R "$REPO"; then
+              echo "run $RUN_ID requeued (attempt 2)." | tee -a "$GITHUB_STEP_SUMMARY"
+            else
+              echo "run $RUN_ID could not be requeued automatically." | tee -a "$GITHUB_STEP_SUMMARY"
+            fi
+          done

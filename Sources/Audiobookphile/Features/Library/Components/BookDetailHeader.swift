@@ -171,12 +171,14 @@ public struct BookDetailHeader: View {
     }
 
     private var placeholderCover: some View {
+        // Neutral placeholder (no bundled fake cover art) while the real cover
+        // decodes from memory/disk.
         ZStack {
-            Image("BookPlaceholder", bundle: .module)
-                .resizable()
-                .scaledToFill()
+            DesignTokens.Color.surface.opacity(0.15)
 
-            DesignTokens.Color.background.opacity(0.15)
+            Image(systemName: "book.closed.fill")
+                .font(.system(size: 56))
+                .foregroundStyle(DesignTokens.Color.foreground.opacity(0.35))
         }
         .frame(width: 260, height: 260)
     }

@@ -121,9 +121,13 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
 
     private init() {
         #if os(iOS)
-        engine.reconfigureAudioSession()
-        
+        // Audio session activation is deferred to play(): calling
+        // setCategory/setActive during the first render cost launch time and
+        // stole audio focus from other apps before the user pressed play.
+
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            // Load-bearing hop: the NotificationCenter block is nonisolated;
+            // this Task is the bridge back to the @MainActor service.
             Task { @MainActor in
                 self?.syncManager.syncProgressImmediately(getSessionData: { [weak self] in
                     return (self?.session, self?.currentTime ?? 0, self?.duration ?? 0)
@@ -135,6 +139,8 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         }
 
         NotificationCenter.default.addObserver(forName: UIApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
+            // Load-bearing hop: the NotificationCenter block is nonisolated;
+            // this Task is the bridge back to the @MainActor service.
             Task { @MainActor in
                 self?.syncManager.syncProgressImmediately(getSessionData: { [weak self] in
                     return (self?.session, self?.currentTime ?? 0, self?.duration ?? 0)
@@ -403,7 +409,9 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         if AppState.shared.settings.autoDownloadOnPlay {
             let libraryItemId = session.libraryItemId
             let title = session.displayTitle
-            Task { @MainActor in
+            // Enclosing scope is already @MainActor; the Task inherits the
+            // main actor, so the explicit hop would be redundant.
+            Task {
                 await DownloadService.shared.downloadBook(libraryItemId: libraryItemId, title: title)
             }
         }
@@ -439,7 +447,9 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         guard shouldRestore, let libraryItemId = lastItemId else { return }
         let lastEpisodeId = UserDefaults.standard.string(forKey: LastPlayedKeys.episodeId)
         logger.info("Car audio route connected with no loaded session — restoring last played book")
-        Task { @MainActor in
+        // Enclosing scope is already @MainActor; the Task inherits the main
+        // actor, so the explicit hop would be redundant.
+        Task {
             // Never let a route-connect restore overtake a book the user just
             // asked for (tap in flight) or replace a loaded session.
             guard self.session == nil, self.playRequestsInFlight == 0 else { return }
@@ -504,7 +514,7 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         guard let session = session, !session.audioTracks.isEmpty else { return }
         playbackError = nil
         retryCount = 0
-        Task { @MainActor in
+        Task {
             do {
                 logger.info("Manual retry triggered: refreshing playback session for \(session.libraryItemId)...")
                 guard let refreshed = try await self.requestSessionForPlayback(
@@ -868,7 +878,9 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
             }
             if item.seekableTimeRanges.isEmpty {
                 if retryCount < 50 {
-                    Task { @MainActor in
+                    // Enclosing scope is already @MainActor; the Task (and its
+                    // deliberate 100ms backoff) inherits the main actor.
+                    Task {
                         try? await Task.sleep(nanoseconds: 100_000_000)
                         if self.activeSeekEpoch == targetEpoch {
                             self.executeSeek(to: targetTimeWithinTrack, seekId: seekId, wasPlaying: wasPlaying, epoch: targetEpoch, retryCount: retryCount + 1)
@@ -881,6 +893,9 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         #endif
 
         engine.seek(to: cmTime) { [weak self] finished in
+            // Load-bearing hop: engine.seek hands this @Sendable completion to
+            // AVPlayer, which may invoke it off the main queue; bridge to the
+            // main actor here.
             Task { @MainActor in
                 guard let self = self else { return }
                 guard self.activeSeekEpoch == targetEpoch else { return } // A newer seek transaction was started
@@ -913,7 +928,9 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         if retryCount < 3 {
             retryCount += 1
             let delay = Double(retryCount) * 1.5
-            Task { @MainActor in
+            // Enclosing scope is already @MainActor; the Task (and its
+            // deliberate retry backoff) inherits the main actor.
+            Task {
                 try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
                 guard self.session?.id == session.id else { return }
                 let track = session.audioTracks[self.currentTrackIndex]
@@ -922,7 +939,7 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
             }
         } else {
             // Attempt to seamlessly refresh the session from the server to obtain fresh presigned URLs
-            Task { @MainActor in
+            Task {
                 do {
                     logger.info("Presigned URL or stream failed after 3 retries; refreshing session from server for \(session.libraryItemId)...")
                     guard let refreshed = try await self.requestSessionForPlayback(
@@ -951,7 +968,9 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
     private func handlePlaybackStalled() {
         guard isPlayRequested else { return }
         isBuffering = true
-        Task { @MainActor in
+        // Enclosing scope is already @MainActor; the Task (and its deliberate
+        // 3s grace period) inherits the main actor.
+        Task {
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             // Re-check intent as well as buffering: a pause issued during the
             // 3s grace period must not be undone by this recovery path.
@@ -984,7 +1003,9 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
             self.syncWidgetState()
 
             if AppState.shared.settings.autoDeleteFinishedDownloads {
-                Task { @MainActor in
+                // Enclosing scope is already @MainActor; the Task inherits the
+                // main actor so deletion stays off the end-of-book critical path.
+                Task {
                     try? DownloadService.shared.deleteDownload(bookId: session.libraryItemId)
                     self.logger.info("Auto-deleted finished download for \(session.libraryItemId)")
                 }

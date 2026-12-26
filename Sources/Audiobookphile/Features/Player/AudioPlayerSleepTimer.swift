@@ -33,27 +33,42 @@ public class AudioPlayerSleepTimer {
         initialDuration = duration
         onCompleteCallback = onComplete
 
+        // ── Single scheduling mechanism: the repeating Timer ──
+        // The Timer is the only countdown scheduler (it Skip-transpiles
+        // as-is; no Task.sleep loop, so the 1s cadence and the
+        // decrement-by-1 semantics cannot drift or double-tick). The Task
+        // below is purely the isolation bridge from the Timer's nonisolated
+        // block back to this @MainActor type — never a scheduler. All tick
+        // logic lives in tick(onComplete:), which preserves the original
+        // semantics exactly: chime once at 16s remaining, graceful volume
+        // fade over the final 15 seconds, stop + complete once at <= 1s.
         timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self = self else { return }
-                if let r = self.remaining {
-                    if r <= 1 {
-                        self.stopTimerInternal()
-                        AudioPlayerService.shared.setVolume(1.0)
-                        onComplete()
-                    } else {
-                        self.remaining = r - 1
-                        // Play subtle chime when fade-out starts at 15s remaining
-                        if r == 16 && self.chimeEnabled {
-                            self.playSleepTimerChime()
-                        }
-                        // Graceful volume fade-out in final 15 seconds
-                        if r <= 16 {
-                            let fadeFactor = max(0.05, Float(r - 1) / 15.0)
-                            AudioPlayerService.shared.setVolume(fadeFactor)
-                        }
-                    }
-                }
+                self?.tick(onComplete: onComplete)
+            }
+        }
+    }
+
+    /// One 1-second tick of the countdown; body is the former inline timer
+    /// block verbatim. `onComplete` is the callback captured when the timer
+    /// was armed (same strong capture as before), so expiry fires exactly the
+    /// closure handed to setSleepTimer.
+    private func tick(onComplete: @MainActor () -> Void) {
+        guard let r = remaining else { return }
+        if r <= 1 {
+            stopTimerInternal()
+            AudioPlayerService.shared.setVolume(1.0)
+            onComplete()
+        } else {
+            remaining = r - 1
+            // Play subtle chime when fade-out starts at 15s remaining
+            if r == 16 && chimeEnabled {
+                playSleepTimerChime()
+            }
+            // Graceful volume fade-out in final 15 seconds
+            if r <= 16 {
+                let fadeFactor = max(0.05, Float(r - 1) / 15.0)
+                AudioPlayerService.shared.setVolume(fadeFactor)
             }
         }
     }

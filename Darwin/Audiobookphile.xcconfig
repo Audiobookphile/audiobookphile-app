@@ -4,9 +4,13 @@
 // These will be overridden by Skip.env once ci_post_clone.sh executes.
 PRODUCT_NAME = Audiobookphile
 PRODUCT_BUNDLE_IDENTIFIER = club.foodshare.audiobookphile
-MARKETING_VERSION = 1.0
+// Keep in sync with the repo-root VERSION file; Skip.env overrides once generated.
+MARKETING_VERSION = 1.0.1
 CURRENT_PROJECT_VERSION = 1
 
+// NOTE: xcconfig treats "//" as a comment and truncates URL values to "https:".
+// Skip.env (and its example) therefore write URLs as "https:/$()/host/path";
+// $() expands to nothing and keeps the URL intact.
 #include? "../Skip.env"
 
 // Set the action that will be executed as part of the Xcode Run Script phase
@@ -57,6 +61,7 @@ SDKROOT = auto
 SWIFT_VERSION = 6
 
 // Development team ID for on-device testing
+DEVELOPMENT_TEAM = $(TEAM_ID)
 CODE_SIGN_STYLE = Automatic
 CODE_SIGN_ENTITLEMENTS = Entitlements.plist
 
@@ -65,10 +70,11 @@ CODE_SIGNING_REQUIRED[sdk=macosx*] = NO
 CODE_SIGNING_ALLOWED[sdk=macosx*] = NO
 // Xcode Cloud automatic signing manages the development team.
 
-INFOPLIST_KEY_ServerURL = $(API_SERVER_URL)
-INFOPLIST_KEY_SupabaseURL = $(NEXT_PUBLIC_SUPABASE_URL)
-INFOPLIST_KEY_SupabaseAnonKey = $(NEXT_PUBLIC_SUPABASE_ANON_KEY)
-INFOPLIST_KEY_SentryDSN = $(SENTRY_DSN)
+// Runtime configuration keys (ServerURL, SupabaseURL, SupabaseAnonKey,
+// SentryDSN) live in Darwin/Info.plist and expand $(API_SERVER_URL),
+// $(NEXT_PUBLIC_SUPABASE_URL), $(NEXT_PUBLIC_SUPABASE_ANON_KEY) and
+// $(SENTRY_DSN). INFOPLIST_KEY_* does not emit custom (non-Apple) keys, so
+// those values must be referenced from the plist itself.
 
 // SKIP_INSTALL = YES is the correct default for the xcconfig base.
 // The app target overrides this to NO at the pbxproj target level (both Debug and Release).

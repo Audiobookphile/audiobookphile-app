@@ -173,9 +173,11 @@ public struct MainTabView: View {
         @Bindable var bindableAppState = appState
         return ZStack(alignment: .bottom) {
             TabView(selection: Bindable(bindableAppState.navigation).selectedTab) {
-                // Home Tab
+                // Home Tab (selected at launch → built immediately)
                 NavigationStack(path: $homePath) {
-                    HomeView()
+                    DeferredTabContent(isSelected: appState.navigation.selectedTab == 0) {
+                        HomeView()
+                    }
                 }
                 .tabItem {
                     Label("Home", systemImage: "house")
@@ -184,7 +186,9 @@ public struct MainTabView: View {
 
                 // Library Tab
                 NavigationStack(path: $libraryPath) {
-                    BookshelfView()
+                    DeferredTabContent(isSelected: appState.navigation.selectedTab == 1) {
+                        BookshelfView()
+                    }
                 }
                 .tabItem {
                     Label("Library", systemImage: "books.vertical.fill")
@@ -193,7 +197,9 @@ public struct MainTabView: View {
 
                 // Collections Tab
                 NavigationStack(path: $collectionsPath) {
-                    CollectionsView()
+                    DeferredTabContent(isSelected: appState.navigation.selectedTab == 2) {
+                        CollectionsView()
+                    }
                 }
                 .tabItem {
                     Label("Collections", systemImage: "square.stack.3d.up.fill")
@@ -202,7 +208,9 @@ public struct MainTabView: View {
 
                 // Downloads Tab
                 NavigationStack(path: $downloadsPath) {
-                    DownloadsView()
+                    DeferredTabContent(isSelected: appState.navigation.selectedTab == 3) {
+                        DownloadsView()
+                    }
                 }
                 .tabItem {
                     Label("Downloads", systemImage: "arrow.down.circle.fill")
@@ -211,7 +219,9 @@ public struct MainTabView: View {
 
                 // Search Tab
                 NavigationStack(path: $searchPath) {
-                    SearchView()
+                    DeferredTabContent(isSelected: appState.navigation.selectedTab == 4) {
+                        SearchView()
+                    }
                 }
                 .tabItem {
                     Label("Search", systemImage: "magnifyingglass")
@@ -250,5 +260,31 @@ public struct MainTabView: View {
             }
         }
         #endif
+    }
+}
+
+/// Builds its tab's content lazily: only the selected tab is constructed on
+/// launch, so the other four tabs' view models, background aura layers and
+/// task modifiers don't run during cold start. Once a tab is visited it stays
+/// built (so switching back is instant and state is preserved).
+private struct DeferredTabContent<Content: View>: View {
+    let isSelected: Bool
+    @ViewBuilder let content: () -> Content
+    @State private var hasBeenSelected = false
+
+    var body: some View {
+        Group {
+            if isSelected || hasBeenSelected {
+                content()
+            } else {
+                Color.clear
+            }
+        }
+        .onAppear {
+            if isSelected { hasBeenSelected = true }
+        }
+        .onChange(of: isSelected) { _, newValue in
+            if newValue { hasBeenSelected = true }
+        }
     }
 }

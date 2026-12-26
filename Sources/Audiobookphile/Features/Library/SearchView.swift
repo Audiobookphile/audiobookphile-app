@@ -242,7 +242,10 @@ public struct SearchView: View {
             return
         }
 
-        guard text.count >= 2 else { return }
+        // UTF-16 counting so a Swift grapheme (e.g. one emoji) can never
+        // pass here while the transpiled Kotlin side counts it as 2 units —
+        // both platforms now read the string exactly like the server does.
+        guard text.utf16.count >= 2 else { return }
 
         searchTask = Task {
             // Debounce

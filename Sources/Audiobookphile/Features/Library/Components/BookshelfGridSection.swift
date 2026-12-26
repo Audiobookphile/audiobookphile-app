@@ -11,34 +11,31 @@ public struct BookshelfGridSection: View {
         VStack(alignment: .leading, spacing: 16) {
             if !viewModel.isLoading && viewModel.filteredBooks.isEmpty && viewModel.errorMessage == nil {
                 emptyStateView
+            } else if (appState.isLoading || viewModel.isLoading) && viewModel.filteredBooks.isEmpty {
+                // Shimmering skeleton matching the real grid/list layout.
+                BookshelfSkeletonView(isList: isListView)
             } else if isListView {
                 LazyVStack(spacing: 10) {
-                    if (appState.isLoading || viewModel.isLoading) && viewModel.filteredBooks.isEmpty {
-                        ForEach(0..<12, id: \.self) { _ in
-                            BookCardSkeleton()
-                        }
-                    } else {
-                        ForEach(viewModel.filteredBooks) { book in
-                            BookshelfListRow(
-                                book: book,
-                                onTap: {
-                                    selectedBookForDetails = book
-                                },
-                                onToggleFinished: {
-                                    Task {
-                                        await viewModel.toggleFinished(for: book)
-                                    }
-                                }
-                            )
-                            .applyBookshelfScrollTransition()
-                            .onAppear {
+                    ForEach(viewModel.filteredBooks) { book in
+                        BookshelfListRow(
+                            book: book,
+                            onTap: {
+                                selectedBookForDetails = book
+                            },
+                            onToggleFinished: {
                                 Task {
-                                    await viewModel.loadNextPageIfNeeded(
-                                        currentBook: book,
-                                        libraryId: appState.currentLibraryId,
-                                        isAuthenticated: appState.isAuthenticated
-                                    )
+                                    await viewModel.toggleFinished(for: book)
                                 }
+                            }
+                        )
+                        .applyBookshelfScrollTransition()
+                        .onAppear {
+                            Task {
+                                await viewModel.loadNextPageIfNeeded(
+                                    currentBook: book,
+                                    libraryId: appState.currentLibraryId,
+                                    isAuthenticated: appState.isAuthenticated
+                                )
                             }
                         }
                     }
@@ -51,33 +48,27 @@ public struct BookshelfGridSection: View {
                     ],
                     spacing: 24
                 ) {
-                    if (appState.isLoading || viewModel.isLoading) && viewModel.filteredBooks.isEmpty {
-                        ForEach(0..<12, id: \.self) { _ in
-                            BookCardSkeleton()
-                        }
-                    } else {
-                        ForEach(viewModel.filteredBooks) { book in
-                            BookCard(
-                                book: book,
-                                aspectRatio: viewModel.coverAspectRatio,
-                                onTap: {
-                                    selectedBookForDetails = book
-                                },
-                                onToggleFinished: {
-                                    Task {
-                                        await viewModel.toggleFinished(for: book)
-                                    }
-                                }
-                            )
-                            .applyBookshelfScrollTransition()
-                            .onAppear {
+                    ForEach(viewModel.filteredBooks) { book in
+                        BookCard(
+                            book: book,
+                            aspectRatio: viewModel.coverAspectRatio,
+                            onTap: {
+                                selectedBookForDetails = book
+                            },
+                            onToggleFinished: {
                                 Task {
-                                    await viewModel.loadNextPageIfNeeded(
-                                        currentBook: book,
-                                        libraryId: appState.currentLibraryId,
-                                        isAuthenticated: appState.isAuthenticated
-                                    )
+                                    await viewModel.toggleFinished(for: book)
                                 }
+                            }
+                        )
+                        .applyBookshelfScrollTransition()
+                        .onAppear {
+                            Task {
+                                await viewModel.loadNextPageIfNeeded(
+                                    currentBook: book,
+                                    libraryId: appState.currentLibraryId,
+                                    isAuthenticated: appState.isAuthenticated
+                                )
                             }
                         }
                     }
@@ -235,7 +226,7 @@ public struct BookshelfListRow: View {
                             .frame(width: 52, height: 52)
 
                         if let url = coverURL {
-                            SmartAsyncImage(url: url) { image in
+                            SmartAsyncImage(url: url, maxPixelSize: CoverDecodeBudget.thumbnail) { image in
                                 image
                                     .resizable()
                                     .scaledToFill()

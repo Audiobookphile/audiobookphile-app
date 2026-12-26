@@ -17,7 +17,7 @@ public struct GlassBookCard: View {
             Color.clear
                 .frame(width: 60, height: 60)
                 .overlay {
-                    SmartAsyncImage(url: coverURL) { image in
+                    SmartAsyncImage(url: coverURL, maxPixelSize: CoverDecodeBudget.thumbnail) { image in
                         image
                             .resizable()
                             .scaledToFill()

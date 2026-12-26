@@ -14,8 +14,11 @@ public struct HomeView: View {
             // Background
             backgroundLayer
 
-            if appState.isLoading || (appState.isAuthenticated && viewModel.isLoading && viewModel.books.isEmpty && viewModel.continueListening.isEmpty) {
-                // Cold-start: show beautiful skeleton while auth check or data fetch is in flight
+            if viewModel.books.isEmpty && viewModel.continueListening.isEmpty && (appState.isLoading || (appState.isAuthenticated && viewModel.isLoading)) {
+                // Cold-start with nothing cached yet: shimmering skeleton
+                // matching the real layout (pure placeholder shapes, no fake
+                // cover art). With a cached snapshot the books are already in
+                // the view model (sync preload), so this is skipped.
                 HomeSkeletonView()
             } else if !appState.isAuthenticated {
                 EmptyLibraryView()
@@ -68,7 +71,8 @@ public struct HomeView: View {
                 StatsView()
             }
         }
-        .task(id: LibraryLoadTrigger(libraryId: appState.currentLibraryId, isAuthenticated: appState.isAuthenticated)) {
+        .task(id: LibraryLoadTrigger(libraryId: appState.currentLibraryId, isAuthenticated: appState.isAuthenticated, authResolved: !appState.isLoading)) {
+            guard !appState.isLoading else { return }
             await viewModel.loadLibrary(libraryId: appState.currentLibraryId, isAuthenticated: appState.isAuthenticated)
         }
     }
@@ -110,9 +114,10 @@ public struct HomeView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(spacing: 16) {
                     if viewModel.books.isEmpty {
-                        ForEach(0..<4, id: \.self) { _ in
+                        ForEach(0..<3, id: \.self) { _ in
                             BookCardSkeleton()
                                 .frame(width: 140)
+                                .shimmer()
                         }
                     } else {
                         // Show first 5 books as "Recently Added"

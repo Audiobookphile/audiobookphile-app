@@ -161,7 +161,8 @@ public struct BookshelfView: View {
             }
             #endif
         }
-        .task(id: LibraryLoadTrigger(libraryId: appState.currentLibraryId, isAuthenticated: appState.isAuthenticated)) {
+        .task(id: LibraryLoadTrigger(libraryId: appState.currentLibraryId, isAuthenticated: appState.isAuthenticated, authResolved: !appState.isLoading)) {
+            guard !appState.isLoading else { return }
             await viewModel.loadLibrary(libraryId: appState.currentLibraryId, isAuthenticated: appState.isAuthenticated)
         }
         .applySensoryFeedback(trigger: selectedBookForDetails != nil)

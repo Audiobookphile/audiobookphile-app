@@ -30,7 +30,12 @@ public class AuthManager {
     }
 
     public func checkAuthentication(appState: AppState) async {
-        appState.isLoading = true
+        // A session restored synchronously in AppState.init already satisfied
+        // the first paint; re-raising the loading flag here would flash the
+        // cold-start skeleton over the cached library.
+        if !appState.isAuthenticated {
+            appState.isLoading = true
+        }
 
         // Wire token refresh callback so any refreshed token immediately updates appState and socket
         await AudiobookphileAPI.shared.setOnTokenRefreshed { [weak appState] newToken, _ in
@@ -50,7 +55,7 @@ public class AuthManager {
             // Canonical domain is audiobookphile.app; supabase.co (direct) and
             // vercel.app (legacy) remain valid. Anything else is a stale
             // non-Supabase server entry — clear it rather than crash on it.
-            if !credentials.serverURL.contains("supabase.co") && !credentials.serverURL.contains("vercel.app") && !credentials.serverURL.contains("audiobookphile.app") {
+            if !AppState.isSupportedServerURL(credentials.serverURL) {
                 print("[AuthManager] Found old non-Supabase server credentials. Migrating/Clearing...")
                 logout(appState: appState)
                 appState.isLoading = false
@@ -67,31 +72,39 @@ public class AuthManager {
                 refreshToken: credentials.refreshToken
             )
 
-            // Proactive startup check: If token has expired, refresh before firing hydration requests
+            // Auth state is established from the keychain — drop the loading
+            // flag IMMEDIATELY so cached library content renders on the first
+            // frame. Previously a startup token refresh (one network round
+            // trip) ran BEFORE this line, which held the cold-start skeleton
+            // up for its entire duration.
+            appState.isLoading = false
+
+            // Proactive startup check: if the stored token is expired, refresh
+            // in the background instead of gating first paint. Every API
+            // request already refreshes-and-retries on 401 (handleUnauthorized),
+            // so hydration racing this refresh self-heals.
             if isJWTExpired(credentials.token) && !credentials.refreshToken.isEmpty {
-                print("[AuthManager] Stored token is expired, performing proactive startup refresh...")
-                do {
-                    try await AudiobookphileAPI.shared.refreshTokensFromForeground()
-                    appState.token = await AudiobookphileAPI.shared.accessToken
-                    tokenIssuedAt = Date()
-                    print("[AuthManager] Startup token refresh succeeded.")
-                } catch {
-                    print("[AuthManager] Startup token refresh failed: \(error)")
+                let server = credentials.serverURL
+                print("[AuthManager] Stored token is expired, refreshing in background...")
+                Task { @MainActor in
+                    do {
+                        try await AudiobookphileAPI.shared.refreshTokensFromForeground()
+                        appState.token = await AudiobookphileAPI.shared.accessToken
+                        self.tokenIssuedAt = Date()
+                        // Reconnect the socket with the fresh token.
+                        SocketService.shared.connect(serverAddress: server, token: appState.token)
+                        print("[AuthManager] Background startup refresh succeeded.")
+                    } catch {
+                        print("[AuthManager] Background startup refresh failed: \(error)")
+                    }
                 }
             } else {
                 tokenIssuedAt = Date()
+                SocketService.shared.connect(
+                    serverAddress: credentials.serverURL,
+                    token: appState.token
+                )
             }
-
-            SocketService.shared.connect(
-                serverAddress: credentials.serverURL,
-                token: appState.token
-            )
-
-            // Auth state is established — drop the loading flag before the
-            // data hydration below. The three fetches run concurrently
-            // (previously sequential), and the UI shouldn't sit on a spinner
-            // while they finish.
-            appState.isLoading = false
 
             async let profile: () = hydrateCurrentUser(appState: appState)
             async let preferences: () = hydratePreferences(appState: appState)
@@ -347,12 +360,14 @@ public class AuthManager {
     }
 
     public func logout(appState: AppState) {
+        appState.prepareForLogout()
         Task {
             await AudiobookphileAPI.shared.logout()
         }
         SocketService.shared.disconnect()
         appState.isAuthenticated = false
         appState.currentUser = nil
+        try? KeychainManager.shared.clearCredentials()
         appState.libraries = []
         appState.currentLibraryId = nil
         appState.serverURL = ""
@@ -367,6 +382,10 @@ public class AuthManager {
         appState.navigation.showingSettings = false
         appState.navigation.showingStats = false
         UserDefaults.standard.removeObject(forKey: StorageKeys.lastLibraryId)
+        // Drop cached library snapshots so a different account (or a fresh
+        // sign-in on the same server) can never paint the previous user's
+        // books on the next cold start.
+        Task { await LocalCacheService.shared.clearAll() }
     }
 
     // MARK: - Hydration helpers (non-throwing so they can run as `async let`)
@@ -374,6 +393,7 @@ public class AuthManager {
     private func hydrateCurrentUser(appState: AppState) async {
         do {
             appState.currentUser = try await AudiobookphileAPI.shared.getCurrentUserProfile()
+            appState.persistCurrentUser()
         } catch {
             print("[AuthManager] Failed to fetch current user profile: \(error)")
             appState.currentUser = User(
@@ -400,8 +420,12 @@ public class AuthManager {
     }
 
     private func hydratePreferences(appState: AppState) async {
+        let revision = appState.currentPreferencesRevision()
         do {
-            appState.settings = try await AudiobookphileAPI.shared.getPreferences()
+            let fetched = try await AudiobookphileAPI.shared.getPreferences()
+            if !appState.applyHydratedPreferences(fetched, ifUnchangedSince: revision) {
+                print("[AuthManager] Skipped stale preferences hydration; local settings changed while fetching.")
+            }
         } catch {
             print("[AuthManager] Failed to fetch preferences: \(error)")
         }

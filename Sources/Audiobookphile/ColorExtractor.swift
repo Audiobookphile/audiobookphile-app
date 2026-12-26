@@ -21,7 +21,10 @@ import CoreImage
 public class ColorExtractor {
     public static let shared = ColorExtractor()
 
-    private let context = CIContext(options: [.workingColorSpace: kCFNull as Any])
+    // Created on first use: a CIContext spins up a Metal device and used to
+    // be built during the very first cold-start frame (every BookCard init
+    // touched ColorExtractor.shared).
+    private lazy var context = CIContext(options: [.workingColorSpace: kCFNull as Any])
     private var colorCache = NSCache<NSString, UIColor>()
 
     /// Extract average color from a UIImage
@@ -65,18 +68,24 @@ public class ColorExtractor {
 
     /// Extract color with caching
     public func extractColor(from url: URL) async -> UIColor {
-        let cacheKey = url.absoluteString as NSString
+        // Token/apikey rotate on refresh; keep one cache entry per cover.
+        let cacheKey = canonicalCoverURLString(url) as NSString
 
         if let cached = colorCache.object(forKey: cacheKey) {
             return cached
         }
 
         // Reuse an already-decoded bitmap when the player has one; otherwise
-        // fetch a tiny downsample — a 1px average needs nowhere near the
-        // provider's full resolution.
+        // reuse the on-disk cover cache; only then fetch a tiny downsample — a
+        // 1px average needs nowhere near the provider's full resolution.
         #if os(iOS)
-        var uiImage = await MainActor.run {
-            ImageMemoryCache.shared.cachedImage(for: url)
+        var uiImage = ImageMemoryCache.shared.cachedImage(for: url)
+        if uiImage == nil {
+            let diskImage: UIImage? = await Task.detached(priority: .utility) {
+                guard let data = CoverDiskCache.shared.data(for: url) else { return nil }
+                return downsampledImage(data: data, maxPixelSize: 64) ?? UIImage(data: data)
+            }.value
+            uiImage = diskImage
         }
         if uiImage == nil, let (data, _) = try? await URLSession.shared.data(from: url) {
             uiImage = await Task.detached(priority: .utility) {

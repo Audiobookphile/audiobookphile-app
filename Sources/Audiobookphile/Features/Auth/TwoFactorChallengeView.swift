@@ -124,12 +124,7 @@ public struct TwoFactorChallengeView: View {
                                         .stroke(Color.white.opacity(0.2), lineWidth: 1)
                                 )
                                 .onChange(of: pinCode) { _, newValue in
-                                    let filtered = newValue.filter { $0.isNumber }
-                                    if filtered.count > 8 {
-                                        pinCode = String(filtered.prefix(8))
-                                    } else {
-                                        pinCode = filtered
-                                    }
+                                    pinCode = OTPCodeFilter.normalized(newValue, maxDigits: 8)
                                     errorMessage = nil
                                 }
 
@@ -170,12 +165,7 @@ public struct TwoFactorChallengeView: View {
                                         .stroke(Color.white.opacity(0.2), lineWidth: 1)
                                 )
                                 .onChange(of: code) { _, newValue in
-                                    let filtered = newValue.filter { $0.isNumber }
-                                    if filtered.count > 6 {
-                                        code = String(filtered.prefix(6))
-                                    } else {
-                                        code = filtered
-                                    }
+                                    code = OTPCodeFilter.normalized(newValue, maxDigits: 6)
                                     errorMessage = nil
                                 }
 

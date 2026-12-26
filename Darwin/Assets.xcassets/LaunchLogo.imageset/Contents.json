@@ -1,15 +1,17 @@
 {
   "images" : [
     {
+      "filename" : "launchlogo.png",
       "idiom" : "universal",
-      "filename" : "BookPlaceholder.jpg",
       "scale" : "1x"
     },
     {
+      "filename" : "launchlogo@2x.png",
       "idiom" : "universal",
       "scale" : "2x"
     },
     {
+      "filename" : "launchlogo@3x.png",
       "idiom" : "universal",
       "scale" : "3x"
     }
