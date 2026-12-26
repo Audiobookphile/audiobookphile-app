@@ -8,8 +8,9 @@ name: CI Watchdog (un-dispatched runs)
 #
 # This watchdog scans recent runs and, when a PR run has been queued for more
 # than 20 minutes without a single job existing, cancels it and immediately
-# re-runs it once (run_attempt caps at 2 so a permanently starved PR cannot
-# spin forever — the second attempt is left for a human).
+# re-runs it. The requeue is bounded: attempts 1–3 are eligible, so a
+# permanently starved run still terminates after one bounded retry cycle —
+# attempt 4 onward is left for a human.
 on:
   schedule:
     - cron: "*/15 * * * *"
@@ -41,7 +42,7 @@ jobs:
           # ISO-8601 UTC strings compare correctly lexicographically, so the
           # little '>' helper below is a plain string test under [[ ]].
           LIST_URL="repos/$REPO/actions/runs?event=pull_request&status=queued&created%3E%3D$HORIZON&per_page=50"
-          RUN_IDS="$(gh api "$LIST_URL" --paginate --jq '.workflow_runs[] | select(.run_attempt == 1) | .id')"
+          RUN_IDS="$(gh api "$LIST_URL" --paginate --jq '.workflow_runs[] | select(.run_attempt <= 3) | .id')"
           [ -z "$RUN_IDS" ] && { echo "No stale queued runs."; exit 0; }
 
           for RUN_ID in $RUN_IDS; do
@@ -59,7 +60,7 @@ jobs:
             gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/cancel" || true
             sleep 10
             if gh run rerun "$RUN_ID" -R "$REPO"; then
-              echo "run $RUN_ID requeued (attempt 2)." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "run $RUN_ID requeued (attempt bumped; bounded by the attempt-3 policy)." | tee -a "$GITHUB_STEP_SUMMARY"
             else
               echo "run $RUN_ID could not be requeued automatically." | tee -a "$GITHUB_STEP_SUMMARY"
             fi
