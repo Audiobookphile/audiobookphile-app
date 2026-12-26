@@ -23,10 +23,10 @@ file_length:
 excluded:
   # file_length backstop: split these files and remove them from this list.
   # The list shrinks as files are brought under the 700-line warning limit.
-  - Sources/Audiobookphile/Features/Settings/SettingsView.swift # 1227
+  # (SettingsView 1227→412 and StatsView 837→242 were swept in the merge of
+  # PR #46's follow-up; AudioPlayerView is next at 723.)
   - Sources/Audiobookphile/Features/Player/AudioPlayerService.swift # 1188
   - Sources/Audiobookphile/Features/Settings/DownloadsView.swift # 1114
-  - Sources/Audiobookphile/Features/Settings/StatsView.swift # 837
   - Sources/Audiobookphile/Features/Player/AudioPlayerView.swift # 723
   - Darwin/
   - Android/
