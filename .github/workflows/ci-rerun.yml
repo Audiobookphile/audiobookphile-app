@@ -1,0 +1,109 @@
+name: CI Auto-Rerun (hosted-runner acquisition flake)
+
+# Self-hosted-adjacent pain point: when "CI Mobile Verification (Skip & Swift)"
+# starts on GitHub-hosted macOS runners, sometimes the job never lands on a
+# machine at all ("The job was not acquired by Runner of type hosted" /
+# "failed to start" / "capacity constraints"). That is pure infrastructure
+# noise — no line of code was compiled, let alone failed — yet it paints the
+# PR red and trains everyone to hit "re-run" by hand.
+#
+# This workflow watches CI's completion and re-runs *only* the failed jobs
+# (`gh run rerun --failed`) exactly once, and only when every failed job is
+# provably an acquisition flake:
+#   - the job executed ZERO steps (never got a runner), or
+#   - its check-run annotations carry a runner-acquisition error message.
+# Any failed job that ran steps without such an annotation is treated as a
+# real code failure and blocks the rerun — code bugs must not be papered over.
+#
+# The `run_attempt == 1` guards (in `if` and re-verified via the API before
+# rerunning) are what make this "once": only the first attempt is ever
+# eligible, so a flaky second attempt cannot endlessly re-trigger itself.
+on:
+  workflow_run:
+    workflows: [ "CI Mobile Verification (Skip & Swift)" ]
+    types: [ completed ]
+
+permissions:
+  actions: read
+  checks: read
+
+jobs:
+  rerun-on-infra-flake:
+    name: Rerun Failed CI If Runner Was Never Acquired
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # gh run rerun --failed
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.run_attempt == 1
+    env:
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Inspect failed jobs and rerun once on acquisition flake
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          # Belt and braces: the trigger payload said attempt 1; re-verify
+          # server-side in case a rerun already bumped it (also covers a
+          # human having hit "re-run all jobs" milliseconds earlier).
+          ATTEMPT="$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '.run_attempt')"
+          if [ "$ATTEMPT" -ne 1 ]; then
+            echo "Run is already attempt $ATTEMPT — auto-rerun already used. Skipping."
+            exit 0
+          fi
+
+          echo "::group::Failed jobs of run $RUN_ID"
+          # Actions job ids double as check-run ids, so the same id works for
+          # the annotations query below.
+          FAILED_JOBS="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --paginate --jq '.jobs[] | select(.conclusion == "failure") | .id')"
+          echo "$FAILED_JOBS"
+          echo "::endgroup::"
+
+          INFRA_FLAKE=false
+          CODE_FAILURE=false
+          for JOB_ID in $FAILED_JOBS; do
+            # Steps that actually STARTED (success/failure conclusions). A job
+            # that never acquired a runner has zero of them; every step shows
+            # as queued/inactionable.
+            EXECUTED="$(gh api "repos/$REPO/actions/jobs/$JOB_ID" \
+              --jq '[.steps[]? | select(.conclusion == "success" or .conclusion == "failure")] | length')"
+            # Acquisition failures are surfaced as check-run annotations.
+            NOTES="$(gh api "repos/$REPO/check-runs/$JOB_ID/annotations" \
+              --paginate --jq '.[].message' 2>/dev/null || true)"
+            if printf '%s\n' "$NOTES" | grep -qiE \
+              'not acquired by [Rr]unner of type hosted|failed to start|capacity constraints'; then
+              echo "job $JOB_ID → runner-acquisition failure (annotations): $NOTES"
+              INFRA_FLAKE=true
+            elif [ "$EXECUTED" -eq 0 ]; then
+              echo "job $JOB_ID → zero executed steps (runner never acquired): $NOTES"
+              INFRA_FLAKE=true
+            else
+              echo "job $JOB_ID → failed after executing $EXECUTED step(s); NOT an infra flake"
+              CODE_FAILURE=true
+            fi
+          done
+
+          {
+            echo "### CI auto-rerun decision"
+            echo "- run: $RUN_ID (attempt $ATTEMPT)"
+            echo "- failed jobs: $(printf '%s' "$FAILED_JOBS" | wc -l | tr -d ' ')"
+            echo "- infra flake: $INFRA_FLAKE, code failure: $CODE_FAILURE"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "$CODE_FAILURE" = true ]; then
+            echo "Real (code) failure detected — refusing to rerun."
+            exit 0
+          fi
+          if [ "$INFRA_FLAKE" != true ]; then
+            echo "Nothing recognizable as an acquisition flake. Skipping."
+            exit 0
+          fi
+
+          echo "All failed jobs are runner-acquisition flakes → rerunning failed jobs once."
+          gh run rerun "$RUN_ID" --failed
