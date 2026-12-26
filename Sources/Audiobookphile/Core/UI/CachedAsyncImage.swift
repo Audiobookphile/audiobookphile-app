@@ -205,10 +205,29 @@ class CachedImageLoader {
     var image: Image?
     var isLoading = false
 
-    func load(url: URL, maxPixelSize: CGFloat = CoverDecodeBudget.standard) async {
+    @ObservationIgnored private var loadGeneration = 0
+
+    /// Loads `url`, or resets to empty when `url` becomes nil. Each call owns
+    /// a generation token so a superseded task (SwiftUI cancels `.task(id:)`
+    /// when the cover changes, but an in-flight URLSession callback can still
+    /// resume once) can never overwrite the newer cover or its loading state.
+    func load(url: URL?, maxPixelSize: CGFloat = CoverDecodeBudget.standard) async {
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        defer {
+            if generation == loadGeneration {
+                isLoading = false
+            }
+        }
+
         #if os(iOS)
+        guard let url else {
+            image = nil
+            return
+        }
+
         if let cached = ImageMemoryCache.shared.get(url: url, maxPixelSize: maxPixelSize) {
-            self.image = Image(uiImage: cached)
+            image = Image(uiImage: cached)
             return
         }
 
@@ -221,20 +240,21 @@ class CachedImageLoader {
             guard let data = CoverDiskCache.shared.data(for: url) else { return nil }
             return downsampledImage(data: data, maxPixelSize: maxPixelSize) ?? UIImage(data: data)
         }.value
+        guard !Task.isCancelled, generation == loadGeneration else { return }
         if let diskImage {
             ImageMemoryCache.shared.set(image: diskImage, for: url, maxPixelSize: maxPixelSize)
             self.image = Image(uiImage: diskImage)
-            isLoading = false
             return
         }
 
         let maxRetries = 6
         var currentAttempt = 0
-        var success = false
 
-        while currentAttempt <= maxRetries && !success && !Task.isCancelled {
+        while currentAttempt <= maxRetries {
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             do {
                 let (data, response) = try await URLSession.shared.data(from: url)
+                guard !Task.isCancelled, generation == loadGeneration else { return }
 
                 if let httpResponse = response as? HTTPURLResponse,
                    httpResponse.statusCode == 200 {
@@ -247,6 +267,7 @@ class CachedImageLoader {
                         downsampledImage(data: data, maxPixelSize: maxPixelSize) ??
                             UIImage(data: data)
                     }.value
+                    guard !Task.isCancelled, generation == loadGeneration else { return }
                     if let uiImage {
                         ImageMemoryCache.shared.set(
                             image: uiImage,
@@ -255,31 +276,31 @@ class CachedImageLoader {
                         )
                         self.image = Image(uiImage: uiImage)
                     }
-                    success = true
-                } else if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 429 {
-                    // Rate limit exceeded. We MUST retry with exponential backoff.
-                    throw URLError(.badServerResponse)
+                    return
                 } else if let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 404 {
                     // Not found, permanently missing for now. Do not retry.
-                    break
+                    return
                 } else {
-                    // Not a 200 or not an image. We should retry to allow backend scraping to finish.
+                    // 429 or a non-200 response: retry so backend scraping can finish.
                     throw URLError(.badServerResponse)
                 }
             } catch {
+                if error is CancellationError || Task.isCancelled || (error as? URLError)?.code == .cancelled {
+                    return
+                }
                 currentAttempt += 1
-                if currentAttempt <= maxRetries {
-                    let backoff = pow(2.0, Double(currentAttempt)) * 1.0 // 2s, 4s, 8s, 16s, 32s, 64s
-                    try? await Task.sleep(nanoseconds: UInt64(backoff * 1_000_000_000))
-                } else {
-                    print("Failed to load image after \(maxRetries) retries: \(error)")
+                guard currentAttempt <= maxRetries else { return }
+                let backoff = pow(2.0, Double(currentAttempt)) // 2s, 4s, 8s, 16s, 32s, 64s
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(backoff * 1_000_000_000))
+                } catch {
+                    return
                 }
             }
         }
-
-        isLoading = false
         #else
-        // For non-iOS (Skip), just let the view fallback to normal AsyncImage
+        _ = url
+        _ = maxPixelSize
         #endif
     }
 }
@@ -314,9 +335,7 @@ public struct CachedAsyncImage<Content: View, Placeholder: View>: View {
             }
         }
         .task(id: url) {
-            if let url = url {
-                await loader.load(url: url, maxPixelSize: maxPixelSize)
-            }
+            await loader.load(url: url, maxPixelSize: maxPixelSize)
         }
         #else
         // Fallback for Skip compilation
