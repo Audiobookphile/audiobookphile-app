@@ -38,12 +38,28 @@ public class AppState {
     public var pendingPassword: String?
     public var token: String = ""
 
+    @ObservationIgnored private let preferencesSyncQueue: PreferencesSyncQueue
+    @ObservationIgnored private let userCacheWriter: CacheSnapshotWriter<User>
+    @ObservationIgnored private let preferencesCacheWriter: CacheSnapshotWriter<AppSettings>
+    @ObservationIgnored private var preferencesHydration = HydrationRevision()
 
     public var currentLibrary: Library? {
         libraries.first { $0.id == currentLibraryId } ?? libraries.first
     }
 
     public init() {
+        // Assigned in init rather than as stored-property default arguments:
+        // property initializers on an @Observable @MainActor class cannot host
+        // a @Sendable closure passed to another @MainActor initializer.
+        self.preferencesSyncQueue = PreferencesSyncQueue { @Sendable settings in
+            _ = try await AudiobookphileAPI.shared.updatePreferences(settings)
+        }
+        self.userCacheWriter = CacheSnapshotWriter<User> { @Sendable user, key in
+            await LocalCacheService.shared.save(user, forKey: key)
+        }
+        self.preferencesCacheWriter = CacheSnapshotWriter<AppSettings> { @Sendable settings, key in
+            await LocalCacheService.shared.save(settings, forKey: key)
+        }
         restoreCachedSession()
         Task {
             await checkAuthentication()
@@ -100,9 +116,7 @@ public class AppState {
     public func persistCurrentUser() {
         guard let user = currentUser else { return }
         let key = AppState.userCacheKey(serverURL: serverURL)
-        Task {
-            await LocalCacheService.shared.save(user, forKey: key)
-        }
+        userCacheWriter.submit(user, forKey: key)
     }
 
     nonisolated static func librariesCacheKey(serverURL: String) -> String {
@@ -117,10 +131,32 @@ public class AppState {
     /// theme/jump values immediately.
     public func persistPreferences() {
         let key = AppState.preferencesCacheKey(serverURL: serverURL)
-        let snapshot = settings
-        Task {
-            await LocalCacheService.shared.save(snapshot, forKey: key)
-        }
+        preferencesCacheWriter.submit(settings, forKey: key)
+    }
+
+    /// Revision token captured before an async preferences fetch. Pass it back
+    /// to `applyHydratedPreferences` so a slow response cannot overwrite a
+    /// setting the user changed while the request was in flight.
+    func currentPreferencesRevision() -> Int {
+        preferencesHydration.value
+    }
+
+    /// Applies fetched preferences only if no local edit invalidated the
+    /// snapshot. Returns whether the snapshot was applied.
+    @discardableResult
+    func applyHydratedPreferences(_ fetched: AppSettings, ifUnchangedSince revision: Int) -> Bool {
+        guard preferencesHydration.accepts(snapshot: revision) else { return false }
+        settings = fetched
+        persistPreferences()
+        return true
+    }
+
+    /// Invalidates in-flight preference hydration and drops queued cache
+    /// snapshots so sign-out cannot be undone by late network or cache work.
+    func prepareForLogout() {
+        preferencesHydration.invalidate()
+        userCacheWriter.discardPending()
+        preferencesCacheWriter.discardPending()
     }
 
     /// Canonical server domains: audiobookphile.app; supabase.co (direct) and
@@ -210,16 +246,11 @@ public class AppState {
     }
 
     public func updateSettings(_ newSettings: AppSettings) {
+        preferencesHydration.invalidate()
         self.settings = newSettings
         DesignTokens.Haptics.isEnabled = newSettings.hapticsEnabled
         persistPreferences()
-        Task {
-            do {
-                _ = try await AudiobookphileAPI.shared.updatePreferences(newSettings)
-            } catch {
-                print("[AppState] Failed to update preferences to server: \(error)")
-            }
-        }
+        preferencesSyncQueue.enqueue(newSettings)
     }
 
     public func getCoverURL(itemId: String, width: Int = 400, updatedAt: Date? = nil) -> URL? {

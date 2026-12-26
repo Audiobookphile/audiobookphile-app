@@ -360,6 +360,7 @@ public class AuthManager {
     }
 
     public func logout(appState: AppState) {
+        appState.prepareForLogout()
         Task {
             await AudiobookphileAPI.shared.logout()
         }
@@ -419,9 +420,12 @@ public class AuthManager {
     }
 
     private func hydratePreferences(appState: AppState) async {
+        let revision = appState.currentPreferencesRevision()
         do {
-            appState.settings = try await AudiobookphileAPI.shared.getPreferences()
-            appState.persistPreferences()
+            let fetched = try await AudiobookphileAPI.shared.getPreferences()
+            if !appState.applyHydratedPreferences(fetched, ifUnchangedSince: revision) {
+                print("[AuthManager] Skipped stale preferences hydration; local settings changed while fetching.")
+            }
         } catch {
             print("[AuthManager] Failed to fetch preferences: \(error)")
         }

@@ -3,27 +3,34 @@ import Foundation
 /// A small process-wide memory cache that backs the synchronous cold-start
 /// path of `LocalCacheService`. Guarded by a lock because it is read from the
 /// main actor (synchronous preload) and written from the cache actor.
-private final class CacheMemoryBox: @unchecked Sendable {
+final class CacheMemoryBox: @unchecked Sendable {
     private let lock = NSLock()
     private var entries: [String: Any] = [:]
     private var order: [String] = []
     /// Bound the in-memory tier so long sessions with many libraries/sorts/
     /// book details can't grow it without limit.
-    private let maxEntries = 128
+    private let maxEntries: Int
+
+    init(maxEntries: Int = 128) {
+        self.maxEntries = max(1, maxEntries)
+    }
 
     func get<T>(_ key: String) -> T? {
         lock.lock()
         defer { lock.unlock() }
-        return entries[key] as? T
+        guard let value = entries[key] as? T else { return nil }
+        touch(key)
+        return value
     }
 
     func set(_ key: String, _ value: Any) {
         lock.lock()
         defer { lock.unlock() }
-        if entries[key] == nil {
-            order.append(key)
+        if entries[key] != nil {
+            order.removeAll { $0 == key }
         }
         entries[key] = value
+        order.append(key)
         while order.count > maxEntries {
             let oldest = order.removeFirst()
             entries.removeValue(forKey: oldest)
@@ -32,16 +39,25 @@ private final class CacheMemoryBox: @unchecked Sendable {
 
     func remove(_ key: String) {
         lock.lock()
+        defer { lock.unlock() }
         entries.removeValue(forKey: key)
         order.removeAll { $0 == key }
-        lock.unlock()
     }
 
     func removeAll() {
         lock.lock()
+        defer { lock.unlock() }
         entries.removeAll()
         order.removeAll()
-        lock.unlock()
+    }
+
+    /// Moves `key` to the most-recently-used end so eviction is LRU rather
+    /// than FIFO: a hot cover/preferences snapshot read on every launch stays
+    /// resident while cold library slices are the ones dropped.
+    private func touch(_ key: String) {
+        guard let index = order.firstIndex(of: key) else { return }
+        order.remove(at: index)
+        order.append(key)
     }
 }
 
