@@ -59,9 +59,9 @@ jobs:
           curl --fail --silent --show-error --location \
             https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash \
             | bash -s -- 1.7.7
-          ./bin/actionlint -version
+          ./actionlint -version
           shellcheck --version
-          ./bin/actionlint .github/workflows/*.yml
+          ./actionlint .github/workflows/*.yml
           shellcheck .github/scripts/*.sh
 
   lint-swift:
