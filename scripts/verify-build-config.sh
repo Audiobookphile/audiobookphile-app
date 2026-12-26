@@ -79,6 +79,28 @@ if [ -f "$APP_DIR/VERSION" ]; then
   else
     echo "✅ MARKETING_VERSION = $RESOLVED_VERSION"
   fi
+
+  # The resolved build setting can be right by accident (project/inherited
+  # defaults); the checked-in xcconfig is the pinned source of truth that
+  # distribute.sh archives from. Cross-check the file itself so drift between
+  # the two files is caught even when xcodebuild never runs.
+  if [ -f "$APP_DIR/Darwin/Audiobookphile.xcconfig" ]; then
+    XCCONFIG_VERSION="$(grep -E '^[[:space:]]*#?[[:space:]]*MARKETING_VERSION[[:space:]]*=' \
+      "$APP_DIR/Darwin/Audiobookphile.xcconfig" | head -1 \
+      | sed -E 's/^[[:space:]]*[#]*[[:space:]]*MARKETING_VERSION[[:space:]]*=[[:space:]]*//; s/[[:space:]]+$//' || true)"
+    if [ -z "$XCCONFIG_VERSION" ]; then
+      echo "❌ Darwin/Audiobookphile.xcconfig has no MARKETING_VERSION entry — set it to match $APP_DIR/VERSION ('$EXPECTED_VERSION')" >&2
+      FAIL=1
+    elif [ "$XCCONFIG_VERSION" != "$EXPECTED_VERSION" ]; then
+      echo "❌ Darwin/Audiobookphile.xcconfig MARKETING_VERSION is '$XCCONFIG_VERSION' but $APP_DIR/VERSION is '$EXPECTED_VERSION' — update both files together" >&2
+      FAIL=1
+    else
+      echo "✅ Darwin/Audiobookphile.xcconfig MARKETING_VERSION = $XCCONFIG_VERSION"
+    fi
+  else
+    echo "❌ Darwin/Audiobookphile.xcconfig is missing — cannot cross-check MARKETING_VERSION against $APP_DIR/VERSION" >&2
+    FAIL=1
+  fi
 else
   echo "❌ VERSION file is missing at $APP_DIR/VERSION" >&2
   FAIL=1

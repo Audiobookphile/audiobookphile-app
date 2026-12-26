@@ -1,5 +1,8 @@
 name: Mobile E2E (Maestro)
 
+permissions:
+  contents: read
+
 # Maestro Cloud is disabled (paid product; not in use). Flows remain in
 # .maestro/flows for free local runs:
 #   maestro start-device && maestro test .maestro/flows
@@ -17,8 +20,37 @@ jobs:
   maestro-ios:
     name: Maestro UI Tests (iOS Simulator)
     runs-on: [self-hosted, macOS]
+    # Fork PRs / forks of the repo have no configured Maestro secrets (they
+    # cannot, and must not, see ours) — fail fast in a skippable no-op instead
+    # of burning a shared runner on a build destined to fail.
+    if: github.repository == 'Audiobookphile/audiobookphile-app'
     timeout-minutes: 90
     steps:
+      # Guard FIRST, before checkout/build: a missing secret can never be
+      # repaired by 10+ minutes of xcodebuild on a shared runner, so the
+      # cheapest possible failure is the correct one.
+      - name: Check Secrets
+        id: guard
+        env:
+          TEST_EMAIL: ${{ secrets.MAESTRO_TEST_EMAIL }}
+          TEST_PASSWORD: ${{ secrets.MAESTRO_TEST_PASSWORD }}
+          API_KEY: ${{ secrets.MAESTRO_CLOUD_API_KEY }}
+          PROJECT_ID: ${{ secrets.MAESTRO_PROJECT_ID }}
+        run: |
+          . .github/scripts/step-tree.sh
+          step_tree "Mobile E2E (Maestro)" guard \
+            "guard:Check Secrets|checkout:Checkout Repository|build:Build App for Simulator|flows:Run Maestro Cloud" \
+            ""
+          if [ -z "${TEST_EMAIL}" ] || [ -z "${TEST_PASSWORD}" ] || [ -z "${API_KEY}" ] || [ -z "${PROJECT_ID}" ]; then
+            echo "❌ MAESTRO_TEST_EMAIL / MAESTRO_TEST_PASSWORD / MAESTRO_CLOUD_API_KEY / MAESTRO_PROJECT_ID secrets are not configured"
+            echo "   Set them in repo settings → Secrets and variables → Actions:"
+            echo "   - MAESTRO_TEST_EMAIL:    test account email (no 2FA)"
+            echo "   - MAESTRO_TEST_PASSWORD: its password"
+            echo "   - MAESTRO_CLOUD_API_KEY: your Maestro Cloud API Key"
+            echo "   - MAESTRO_PROJECT_ID:    your Maestro Cloud project id"
+            exit 1
+          fi
+
       - name: Checkout Repository
         id: checkout
         uses: actions/checkout@v7
@@ -39,26 +71,6 @@ jobs:
             -skipPackagePluginValidation
           cd .build/e2e-dd/Build/Products/Debug-iphonesimulator
           zip -q -r Audiobookphile.zip Audiobookphile.app
-
-      - name: Check Secrets
-        id: guard
-        env:
-          TEST_EMAIL: ${{ secrets.MAESTRO_TEST_EMAIL }}
-          TEST_PASSWORD: ${{ secrets.MAESTRO_TEST_PASSWORD }}
-          API_KEY: ${{ secrets.MAESTRO_CLOUD_API_KEY }}
-        run: |
-          . .github/scripts/step-tree.sh
-          step_tree "Mobile E2E (Maestro)" guard \
-            "checkout:Checkout Repository|build:Build App for Simulator|guard:Check Secrets|flows:Run Maestro Cloud" \
-            "checkout=${{ steps.checkout.outcome }};build=${{ steps.build.outcome }}"
-          if [ -z "${TEST_EMAIL}" ] || [ -z "${TEST_PASSWORD}" ] || [ -z "${API_KEY}" ]; then
-            echo "❌ MAESTRO_TEST_EMAIL / MAESTRO_TEST_PASSWORD / MAESTRO_CLOUD_API_KEY secrets are not configured"
-            echo "   Set them in repo settings → Secrets and variables → Actions:"
-            echo "   - MAESTRO_TEST_EMAIL:    test account email (no 2FA)"
-            echo "   - MAESTRO_TEST_PASSWORD: its password"
-            echo "   - MAESTRO_CLOUD_API_KEY: your Maestro Cloud API Key"
-            exit 1
-          fi
 
       - name: Generate Credentials Subflow
         id: creds

@@ -1,5 +1,8 @@
 name: CI Mobile Verification (Skip & Swift)
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [ main ]
@@ -13,7 +16,9 @@ on:
       - 'exportOptions*.plist'
       - 'Skip.env.example'
       - 'VERSION'
-      - '.github/workflows/ci-mobile.yml'
+      - '.swiftlint.yml'
+      - '.github/scripts/**'
+      - '.github/workflows/**'
   pull_request:
     branches: [ main ]
     paths:
@@ -26,13 +31,34 @@ on:
       - 'exportOptions*.plist'
       - 'Skip.env.example'
       - 'VERSION'
-      - '.github/workflows/ci-mobile.yml'
+      - '.swiftlint.yml'
+      - '.github/scripts/**'
+      - '.github/workflows/**'
   workflow_dispatch:
 concurrency:
   group: ci-mobile-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  workflow-lint:
+    name: Workflow Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      # actionlint validates every workflow and runs ShellCheck over each
+      # `run:` block; the explicit ShellCheck pass covers the helper scripts
+      # the workflows source. Kept on a GitHub-hosted Linux runner so it never
+      # competes with Swift builds for the constrained macOS host.
+      - name: Lint Workflows and Helper Scripts
+        run: |
+          actionlint -version
+          shellcheck --version
+          actionlint .github/workflows/*.yml
+          shellcheck .github/scripts/*.sh
+
   lint-swift:
     name: SwiftLint
     runs-on: macos-15
