@@ -52,11 +52,16 @@ jobs:
       # `run:` block; the explicit ShellCheck pass covers the helper scripts
       # the workflows source. Kept on a GitHub-hosted Linux runner so it never
       # competes with Swift builds for the constrained macOS host.
+      # actionlint is NOT preinstalled on the runner image — install the
+      # pinned official binary first (shellcheck IS preinstalled).
       - name: Lint Workflows and Helper Scripts
         run: |
-          actionlint -version
+          curl --fail --silent --show-error --location \
+            https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash \
+            | bash -s -- 1.7.7
+          ./bin/actionlint -version
           shellcheck --version
-          actionlint .github/workflows/*.yml
+          ./bin/actionlint .github/workflows/*.yml
           shellcheck .github/scripts/*.sh
 
   lint-swift:
