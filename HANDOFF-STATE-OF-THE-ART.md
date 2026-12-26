@@ -2,6 +2,11 @@
 
 ## Where things stand
 
+**main = `a0d18255`, all 4 CI checks SUCCESS** (merge of #49 player split;
+#50 fixed the ci-rerun `--repo` bug first). The repaired auto-rerun proved
+itself live on the main push run: attempt 1 Skip job was scheduler-cancelled,
+attempt 2 requeued automatically, attempt 3 all green.
+
 **Grandfather list is EMPTY.** The last oversized file, `AudioPlayerService`
 (1188 lines), has been split into per-concern extensions; `swiftlint --strict`
 now lints every `Sources/` file with no exclusions, and CI asserts that the
