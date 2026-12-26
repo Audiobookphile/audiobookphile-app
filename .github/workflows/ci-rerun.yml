@@ -8,16 +8,17 @@ name: CI Auto-Rerun (hosted-runner acquisition flake)
 # PR red and trains everyone to hit "re-run" by hand.
 #
 # This workflow watches CI's completion and re-runs *only* the failed jobs
-# (`gh run rerun --failed`) exactly once, and only when every failed job is
-# provably an acquisition flake:
+# (`gh run rerun --failed`) at most TWICE (bounded 3-attempt policy), and only
+# when every failed job is provably an acquisition flake:
 #   - the job executed ZERO steps (never got a runner), or
 #   - its check-run annotations carry a runner-acquisition error message.
 # Any failed job that ran steps without such an annotation is treated as a
 # real code failure and blocks the rerun — code bugs must not be papered over.
 #
-# The `run_attempt == 1` guards (in `if` and re-verified via the API before
-# rerunning) are what make this "once": only the first attempt is ever
-# eligible, so a flaky second attempt cannot endlessly re-trigger itself.
+# The `run_attempt <= 2` guard (in `if` and re-verified via the API before
+# rerunning) is what bounds this: attempts 1 and 2 may trigger a rerun, which
+# yields at most 3 total attempts. Attempt 3 is final, so a flaky run cannot
+# endlessly re-trigger itself.
 on:
   workflow_run:
     workflows: [ "CI Mobile Verification (Skip & Swift)" ]
@@ -54,8 +55,8 @@ jobs:
           # server-side in case a rerun already bumped it (also covers a
           # human having hit "re-run all jobs" milliseconds earlier).
           ATTEMPT="$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '.run_attempt')"
-          if [ "$ATTEMPT" -ne 1 ]; then
-            echo "Run is already attempt $ATTEMPT — auto-rerun already used. Skipping."
+          if [ "$ATTEMPT" -ge 3 ]; then
+            echo "Run is already attempt $ATTEMPT (policy cap 3) — no further auto-rerun."
             exit 0
           fi
 
@@ -97,7 +98,7 @@ jobs:
           {
             echo "### CI auto-rerun decision"
             echo "- run: $RUN_ID (attempt $ATTEMPT)"
-            echo "- failed jobs: $(printf '%s' "$FAILED_JOBS" | wc -l | tr -d ' ')"
+            echo "- failed jobs: $(printf '%s\n' "$FAILED_JOBS" | grep -c . || true)"
             echo "- infra flake: $INFRA_FLAKE, code failure: $CODE_FAILURE"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -110,5 +111,9 @@ jobs:
             exit 0
           fi
 
-          echo "All failed jobs are runner-acquisition flakes → rerunning failed jobs once."
-          gh run rerun "$RUN_ID" --failed
+          echo "All failed jobs are runner-acquisition flakes → rerunning failed jobs (attempt $((ATTEMPT + 1)))."
+          # This job never checks out the repo (it only calls the API), so `gh`
+          # cannot infer the base repo from a working tree — pass --repo
+          # explicitly, otherwise the rerun dies with
+          # "failed to determine base repo: fatal: not a git repository".
+          gh run rerun "$RUN_ID" --repo "$REPO" --failed
