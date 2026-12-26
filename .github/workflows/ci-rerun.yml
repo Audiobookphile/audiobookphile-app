@@ -39,7 +39,7 @@ jobs:
       (github.event.workflow_run.event == 'pull_request' ||
        (github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_branch == 'main')) &&
-      github.event.workflow_run.run_attempt == 1
+      github.event.workflow_run.run_attempt <= 3
     env:
       RUN_ID: ${{ github.event.workflow_run.id }}
       REPO: ${{ github.repository }}
@@ -59,11 +59,14 @@ jobs:
             exit 0
           fi
 
-          echo "::group::Failed jobs of run $RUN_ID"
+          echo "::group::Failed or scheduler-cancelled jobs of run $RUN_ID"
           # Actions job ids double as check-run ids, so the same id works for
-          # the annotations query below.
+          # the annotations query below. Jobs killed by scheduler starvation
+          # conclude as "cancelled" (not "failure") with zero executed steps,
+          # so both conclusions are candidates; the zero-steps/annotation
+          # checks below still decide whether they are flakes.
           FAILED_JOBS="$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
-            --paginate --jq '.jobs[] | select(.conclusion == "failure") | .id')"
+            --paginate --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | .id')"
           echo "$FAILED_JOBS"
           echo "::endgroup::"
 
