@@ -21,11 +21,10 @@ file_length:
   error: 1500
 
 excluded:
-  # file_length backstop: split these files and remove them from this list.
-  # The list shrinks as files are brought under the 700-line warning limit.
-  # (SettingsView 1227→412, StatsView 837→242, DownloadsView 1114→197 and
-  # AudioPlayerView 723→492 have been swept; AudioPlayerService remains.)
-  - Sources/Audiobookphile/Features/Player/AudioPlayerService.swift # 1188
+  # file_length backstop: no entries. The last grandfathered file
+  # (AudioPlayerService 1188) was split into +Session/+Transport/+Queue/
+  # +Callbacks/+Bookmarks/+SleepTimer/+Sync. Keep this list empty — a new
+  # entry needs a reviewer-visible reason and a removal plan.
   - Darwin/
   - Android/
   - .build/
