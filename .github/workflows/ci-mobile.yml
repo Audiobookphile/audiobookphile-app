@@ -80,13 +80,25 @@ jobs:
         id: host
         run: ./scripts/host-pressure.sh
 
+      # The `file_length` grandfather list is now empty. swiftlint --strict
+      # cannot notice a file being excluded again (excluded files are never
+      # linted), so the empty-baseline invariant is asserted explicitly.
+      - name: Lint Baseline Guard
+        id: baseline
+        run: |
+          . .github/scripts/step-tree.sh
+          step_tree "SwiftLint" baseline \
+            "checkout:Checkout Repository|baseline:Lint Baseline Guard|install:Install SwiftLint|lint:Run SwiftLint" \
+            "checkout=${{ steps.checkout.outcome }}"
+          ./scripts/verify-lint-baseline.sh
+
       - name: Install SwiftLint
         id: install
         run: |
           . .github/scripts/step-tree.sh
           step_tree "SwiftLint" install \
-            "checkout:Checkout Repository|install:Install SwiftLint|lint:Run SwiftLint" \
-            "checkout=${{ steps.checkout.outcome }}"
+            "checkout:Checkout Repository|baseline:Lint Baseline Guard|install:Install SwiftLint|lint:Run SwiftLint" \
+            "checkout=${{ steps.checkout.outcome }};baseline=${{ steps.baseline.outcome }}"
           which swiftlint >/dev/null 2>&1 || brew install swiftlint
 
       - name: Run SwiftLint
@@ -94,8 +106,8 @@ jobs:
         run: |
           . .github/scripts/step-tree.sh
           step_tree "SwiftLint" lint \
-            "checkout:Checkout Repository|install:Install SwiftLint|lint:Run SwiftLint" \
-            "checkout=${{ steps.checkout.outcome }};install=${{ steps.install.outcome }}"
+            "checkout:Checkout Repository|baseline:Lint Baseline Guard|install:Install SwiftLint|lint:Run SwiftLint" \
+            "checkout=${{ steps.checkout.outcome }};baseline=${{ steps.baseline.outcome }};install=${{ steps.install.outcome }}"
           swiftlint --strict
 
   skip-verify:

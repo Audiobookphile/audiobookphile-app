@@ -4,6 +4,9 @@ pre-commit:
     swiftlint-and-build:
       glob: "*.{swift,json,yml}"
       run: ./scripts/pre-commit.sh {staged_files}
+    lint-baseline:
+      glob: "{.swiftlint.yml,scripts/verify-lint-baseline.sh}"
+      run: ./scripts/verify-lint-baseline.sh
 
 commit-msg:
   commands:
