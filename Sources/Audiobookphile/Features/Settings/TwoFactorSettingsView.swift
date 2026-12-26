@@ -257,12 +257,7 @@ public struct TwoFactorSettingsView: View {
                 .background(Color.white.opacity(0.1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .onChange(of: verificationCode) { _, newValue in
-                    let filtered = newValue.filter { $0.isNumber }
-                    if filtered.count > 6 {
-                        verificationCode = String(filtered.prefix(6))
-                    } else {
-                        verificationCode = filtered
-                    }
+                    verificationCode = OTPCodeFilter.normalized(newValue, maxDigits: 6)
                     errorMessage = nil
                 }
 
@@ -328,12 +323,7 @@ public struct TwoFactorSettingsView: View {
                 .background(Color.white.opacity(0.1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .onChange(of: pinInput) { _, newValue in
-                    let filtered = newValue.filter { $0.isNumber }
-                    if filtered.count > 8 {
-                        pinInput = String(filtered.prefix(8))
-                    } else {
-                        pinInput = filtered
-                    }
+                    pinInput = OTPCodeFilter.normalized(newValue, maxDigits: 8)
                     errorMessage = nil
                 }
 
@@ -396,12 +386,7 @@ public struct TwoFactorSettingsView: View {
                 .background(Color.white.opacity(0.1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .onChange(of: disableCode) { _, newValue in
-                    let filtered = newValue.filter { $0.isNumber }
-                    if filtered.count > 6 {
-                        disableCode = String(filtered.prefix(6))
-                    } else {
-                        disableCode = filtered
-                    }
+                    disableCode = OTPCodeFilter.normalized(newValue, maxDigits: 6)
                     errorMessage = nil
                 }
 
@@ -416,12 +401,7 @@ public struct TwoFactorSettingsView: View {
                 .background(Color.white.opacity(0.1))
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .onChange(of: disablePin) { _, newValue in
-                    let filtered = newValue.filter { $0.isNumber }
-                    if filtered.count > 8 {
-                        disablePin = String(filtered.prefix(8))
-                    } else {
-                        disablePin = filtered
-                    }
+                    disablePin = OTPCodeFilter.normalized(newValue, maxDigits: 8)
                     errorMessage = nil
                 }
 
