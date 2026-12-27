@@ -141,10 +141,31 @@ public struct Book: Identifiable, Codable, Hashable, Sendable {
     public let addedAt: Date?
     public let updatedAt: Date?
 
+    /// Sibling books when the server folded a multi-part group (discs /
+    /// volumes / parts or a series) into this representative card.
+    public var groupedItems: [CollapsedGroupItem]?
+
     public enum CodingKeys: String, CodingKey {
         case id, libraryId, folderId, path, relPath, media
         case userMediaProgress, addedAt, updatedAt, libraryFiles
-        case isMissing
+        case isMissing, groupedItems
+    }
+}
+
+/// One sibling inside a collapsed multi-part book card.
+public struct CollapsedGroupItem: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let title: String
+    public let numTracks: Int
+    public let duration: TimeInterval
+    public let sequence: String?
+
+    public init(id: String, title: String, numTracks: Int, duration: TimeInterval, sequence: String?) {
+        self.id = id
+        self.title = title
+        self.numTracks = numTracks
+        self.duration = duration
+        self.sequence = sequence
     }
 }
 
@@ -171,6 +192,7 @@ extension Book {
         self.userMediaProgress = nil
         self.addedAt = nil
         self.updatedAt = nil
+        self.groupedItems = nil
     }
 }
 
