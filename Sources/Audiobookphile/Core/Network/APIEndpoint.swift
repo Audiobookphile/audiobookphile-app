@@ -34,6 +34,7 @@ public enum APIEndpoint {
     case matchAll(libraryId: String)
     case getMeStats
     case getMe
+    case getMyStorage
     case getSimilarItems(itemId: String)
     case getSearchHistory
     case authInvite
@@ -96,6 +97,7 @@ public enum APIEndpoint {
         case .matchAll(let libraryId): return "/api/libraries/\(libraryId)/matchall"
         case .getMeStats: return "/api/me/stats"
         case .getMe: return "/api/me"
+        case .getMyStorage: return "/api/me/storage"
         case .getSimilarItems(let itemId): return "/api/items/\(itemId)/similar"
         case .getSearchHistory: return "/api/me/search/history"
         case .authInvite: return "/api/auth/invite"

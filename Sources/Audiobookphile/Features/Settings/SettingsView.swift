@@ -46,6 +46,11 @@ public struct SettingsView: View {
                             SettingsAdminSection()
                         }
 
+                        // Storage usage vs the 1 GB free allowance
+                        if appState.currentUser != nil {
+                            SettingsStorageSection()
+                        }
+
                         // Statistics & Insights
                         SettingsStatsSection(viewModel: viewModel)
 

@@ -160,6 +160,23 @@ extension AudiobookphileAPI {
         return try await executeRequest(request, responseType: UserStatsData.self)
     }
 
+    /// Per-user storage usage vs the 1 GB free allowance.
+    public struct StorageUsage: Codable, Sendable, Hashable {
+        public let usedBytes: Double
+        public let quotaBytes: Double
+        public let remainingBytes: Double
+        public let usedRatio: Double
+        public let isOver: Bool
+    }
+
+    public func getMyStorage() async throws -> StorageUsage {
+        guard let url = URL(string: APIEndpoint.getMyStorage.urlString(baseURL: self.baseURL)) else {
+            throw APIError.invalidResponse
+        }
+        let request = URLRequest(url: url)
+        return try await executeRequest(request, responseType: StorageUsage.self)
+    }
+
     public func getCurrentUserProfile() async throws -> User {
         guard let url = URL(string: APIEndpoint.getMe.urlString(baseURL: self.baseURL)) else {
             throw APIError.invalidResponse
