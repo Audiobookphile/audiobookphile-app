@@ -199,7 +199,13 @@ public struct BookCard: View {
 
             // Badges
             Group {
-                if let activeDownload = downloadService.downloads.first(where: { $0.libraryItemId == book.id }) {
+                if let partsCount = book.groupedItems?.count, partsCount > 1 {
+                    Text("\(partsCount)")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.white)
+                        .glassBadge(tint: Color.orange)
+                        .accessibilityLabel("\(partsCount) parts")
+                } else if let activeDownload = downloadService.downloads.first(where: { $0.libraryItemId == book.id }) {
                     CircularDownloadProgressBadge(progress: activeDownload.progress, status: activeDownload.status)
                 } else if isDownloaded {
                     CircularDownloadProgressBadge(status: .completed)
