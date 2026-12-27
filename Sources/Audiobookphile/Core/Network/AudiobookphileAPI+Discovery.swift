@@ -177,6 +177,21 @@ extension AudiobookphileAPI {
         return try await executeRequest(request, responseType: StorageUsage.self)
     }
 
+    /// Stripe Checkout session for the paid storage plan.
+    public struct BillingCheckout: Codable, Sendable, Hashable {
+        public let url: String
+        public let id: String?
+    }
+
+    public func createBillingCheckout() async throws -> BillingCheckout {
+        guard let url = URL(string: APIEndpoint.billingCheckout.urlString(baseURL: self.baseURL)) else {
+            throw APIError.invalidResponse
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        return try await executeRequest(request, responseType: BillingCheckout.self)
+    }
+
     public func getCurrentUserProfile() async throws -> User {
         guard let url = URL(string: APIEndpoint.getMe.urlString(baseURL: self.baseURL)) else {
             throw APIError.invalidResponse

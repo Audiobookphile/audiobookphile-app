@@ -35,6 +35,7 @@ public enum APIEndpoint {
     case getMeStats
     case getMe
     case getMyStorage
+    case billingCheckout
     case getSimilarItems(itemId: String)
     case getSearchHistory
     case authInvite
@@ -98,6 +99,7 @@ public enum APIEndpoint {
         case .getMeStats: return "/api/me/stats"
         case .getMe: return "/api/me"
         case .getMyStorage: return "/api/me/storage"
+        case .billingCheckout: return "/api/billing/checkout"
         case .getSimilarItems(let itemId): return "/api/items/\(itemId)/similar"
         case .getSearchHistory: return "/api/me/search/history"
         case .authInvite: return "/api/auth/invite"
