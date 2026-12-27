@@ -6,8 +6,42 @@ public struct BookshelfGridSection: View {
     @Environment(AppState.self) private var appState
     @Binding var selectedBookForDetails: Book?
     var isListView: Bool = false
+    /// Book whose collapsed parts sheet is presented (nil = closed).
+    @State private var partsBook: Book?
+    /// True while a tapped part is being fetched before navigation.
+    @State private var isLoadingPart = false
+
+    /// A collapsed multi-part card opens the parts sheet; a plain book navigates straight in.
+    private func openBook(_ book: Book) {
+        if let parts = book.groupedItems, parts.count > 1 {
+            partsBook = book
+        } else {
+            selectedBookForDetails = book
+        }
+    }
+
+    /// Load the tapped part and navigate to it.
+    private func selectPart(_ part: CollapsedGroupItem, from parent: Book) {
+        partsBook = nil
+        Task { @MainActor in
+            isLoadingPart = true
+            defer { isLoadingPart = false }
+            if let fetched = try? await AudiobookphileAPI.shared.getLibraryItem(id: part.id) {
+                selectedBookForDetails = fetched
+            }
+        }
+    }
 
     public var body: some View {
+        content
+            .sheet(item: $partsBook) { book in
+                BookPartsSheet(title: book.title, parts: book.groupedItems ?? []) { part in
+                    selectPart(part, from: book)
+                }
+            }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 16) {
             if !viewModel.isLoading && viewModel.filteredBooks.isEmpty && viewModel.errorMessage == nil {
                 emptyStateView
@@ -20,7 +54,7 @@ public struct BookshelfGridSection: View {
                         BookshelfListRow(
                             book: book,
                             onTap: {
-                                selectedBookForDetails = book
+                                openBook(book)
                             },
                             onToggleFinished: {
                                 Task {
@@ -53,7 +87,7 @@ public struct BookshelfGridSection: View {
                             book: book,
                             aspectRatio: viewModel.coverAspectRatio,
                             onTap: {
-                                selectedBookForDetails = book
+                                openBook(book)
                             },
                             onToggleFinished: {
                                 Task {

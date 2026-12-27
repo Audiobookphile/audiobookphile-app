@@ -36,7 +36,10 @@ extension AudiobookphileAPI {
             URLQueryItem(name: "page", value: "\(page)"),
             URLQueryItem(name: "sort", value: sort),
             URLQueryItem(name: "desc", value: desc ? "1" : "0"),
-            URLQueryItem(name: "include", value: "progress")
+            URLQueryItem(name: "include", value: "progress"),
+            // Fold discs / volumes / parts / series into one card so the shelf
+            // shows one entry per logical book.
+            URLQueryItem(name: "collapseseries", value: "1")
         ]
         if let limit = limit {
             queryItems.append(URLQueryItem(name: "limit", value: "\(limit)"))
