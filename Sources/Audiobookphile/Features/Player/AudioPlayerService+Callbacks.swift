@@ -167,10 +167,40 @@ extension AudioPlayerService {
         }
     }
 
+    /// A storage quota / 403 response is not transient: retrying the same
+    /// signed URL three times with backoff just makes the player feel stuck
+    /// for ~15 s per track. Detect it and surface the error immediately.
+    private func isStorageQuotaExceeded(_ error: Error?) -> Bool {
+        guard let error else { return false }
+        let ns = error as NSError
+        var text = ns.localizedDescription + " " + String(describing: ns.userInfo)
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError {
+            text += " " + underlying.localizedDescription + " " + String(describing: underlying.userInfo)
+        }
+        let lower = text.lowercased()
+        return lower.contains("cap exceeded") ||
+            lower.contains("download_cap_exceeded") ||
+            lower.contains("status code: 403") ||
+            lower.contains("403 forbidden")
+    }
+
     func handlePlaybackFailure(error: Error?) {
         guard let session = session else { return }
         if let error {
             TelemetryService.shared.captureError(error, tags: ["area": "player", "op": "playback"])
+        }
+        if isStorageQuotaExceeded(error) {
+            logger.error("Storage quota exceeded (403) — failing fast instead of retrying the same URL")
+            retryCount = 0
+            pause()
+            acknowledgedSeekEpoch = activeSeekEpoch
+            playbackError = error
+            TelemetryService.shared.captureMessage(
+                "Playback blocked by storage quota",
+                level: .warning,
+                tags: ["area": "player", "op": "playback"]
+            )
+            return
         }
         if retryCount < 3 {
             retryCount += 1
