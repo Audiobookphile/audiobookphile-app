@@ -1,13 +1,14 @@
-name: Release to TestFlight (manual, dispatch-only)
+name: Release to TestFlight
 
 permissions:
   contents: read
 
-# Manual TestFlight lane for when the push pipeline cannot run: archives the
-# app with scripts/distribute.sh (which takes the marketing version from the
-# pinned VERSION file and verifies the archive/IPA against it), uploads the
-# build to App Store Connect, waits for it to process, and adds it to
-# TestFlight. It never submits for App Store review.
+# Ships every change to main to TestFlight: a push to main (app sources) runs
+# automatically in the unprotected `testflight-auto` environment; a manual
+# workflow_dispatch stays behind the protected `release` environment gate.
+# Archives with scripts/distribute.sh (marketing version from VERSION),
+# uploads to App Store Connect, waits for processing and adds the build to the
+# TestFlight groups. Never submits for App Store review.
 on:
   push:
     branches: [ main ]
