@@ -372,6 +372,18 @@ public struct BookshelfListRow: View {
                 Label("Add to Queue", systemImage: "text.badge.plus")
             }
 
+            Button {
+                let link = BookShareLink.url(
+                    serverURL: appState.serverURL,
+                    libraryId: book.libraryId,
+                    itemId: book.id
+                )
+                BookShareLink.copyToClipboard(link)
+                DesignTokens.Haptics.success()
+            } label: {
+                Label("Copy Share Link", systemImage: "link")
+            }
+
             if let onToggleFinished = onToggleFinished {
                 Divider()
                 Button {
