@@ -26,6 +26,10 @@ public struct PlayerQuickActionsView: View {
     /// site that omits it fails to build instead of silently unlocking.
     var isUiLocked: Bool
 
+    /// Mirrors AppState.settings.volumeBoost so the preset checkmark repaints
+    /// after a context-menu selection (AppState is not observed by this view).
+    @State private var volumeBoost: Double = AppState.shared.settings.volumeBoost
+
     public init(
         viewModel: AudioPlayerViewModel,
         coverIsLight: Bool,
@@ -250,6 +254,29 @@ public struct PlayerQuickActionsView: View {
                     action: { showAudioAccessibilitySheet = true }
                 )
                 .accessibilityLabel("Audio & Hardware Accessibility")
+                .contextMenu {
+                    Section("Volume Boost") {
+                        ForEach([1.0, 1.25, 1.5, 2.0] as [Double], id: \.self) { preset in
+                            Button {
+                                setVolumeBoost(preset)
+                            } label: {
+                                if abs(volumeBoost - preset) < 0.01 {
+                                    Label(Self.boostLabel(preset), systemImage: "checkmark")
+                                } else {
+                                    Text(Self.boostLabel(preset))
+                                }
+                            }
+                        }
+                    }
+
+                    Divider()
+
+                    Button {
+                        showAudioAccessibilitySheet = true
+                    } label: {
+                        Label("More Audio Settings…", systemImage: "slider.horizontal.3")
+                    }
+                }
 
                 Spacer()
 
@@ -259,5 +286,20 @@ public struct PlayerQuickActionsView: View {
         }
         .disabled(isUiLocked)
         .opacity(isUiLocked ? 0.4 : 1.0)
+    }
+
+    /// 1-tap pre-amp presets: normal (100%) through +6 dB (200%).
+    private static func boostLabel(_ value: Double) -> String {
+        let percent = Int((value * 100).rounded())
+        return percent == 100 ? "100% (Normal)" : "\(percent)%"
+    }
+
+    private func setVolumeBoost(_ value: Double) {
+        var s = AppState.shared.settings
+        s.volumeBoost = value
+        AppState.shared.updateSettings(s)
+        AudioPlayerService.shared.applyAudioDSP()
+        volumeBoost = value
+        DesignTokens.Haptics.selection()
     }
 }

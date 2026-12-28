@@ -2,18 +2,24 @@
 //  SettingsStorageSection.swift
 //  Audiobookphile
 //
-//  Per-user storage usage against the 1 GB free allowance, plus the "Upgrade"
-//  action that starts a Stripe Checkout for the paid plan.
+//  Per-user storage usage against the 1 GB free allowance.
+//
+//  App Store compliance note: the paid storage plan is sold on the website
+//  only. This view deliberately shows usage information and a plain-text
+//  pointer to the website without any purchase CTA, external link, or
+//  in-app purchase, so the binary stays clear of Guideline 3.1.1.
 //
 
 import SwiftUI
 
 struct SettingsStorageSection: View {
-    @Environment(\.openURL) private var openURL
     @State private var usage: AudiobookphileAPI.StorageUsage?
     @State private var failed = false
-    @State private var upgrading = false
-    @State private var upgradeError: String?
+
+    private var isPaidPlan: Bool {
+        guard let usage else { return false }
+        return usage.quotaBytes > 1024 * 1024 * 1024
+    }
 
     var body: some View {
         SettingsSection {
@@ -34,7 +40,7 @@ struct SettingsStorageSection: View {
                         .tint(usage.isOver ? .red : usage.usedRatio > 0.8 ? .orange : .accentColor)
 
                     if usage.isOver {
-                        Text("Free storage is full — uploads are blocked until you upgrade.")
+                        Text("Storage is full — uploads are paused until space is freed.")
                             .font(.caption)
                             .foregroundStyle(.red)
                     } else {
@@ -43,25 +49,11 @@ struct SettingsStorageSection: View {
                             .foregroundStyle(.secondary)
                     }
 
-                    HStack(spacing: 8) {
-                        Button {
-                            Task { await startCheckout() }
-                        } label: {
-                            if upgrading {
-                                ProgressView()
-                            } else {
-                                Text(usage.isOver ? "Upgrade to unlock uploads" : "Upgrade storage")
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(upgrading)
-                        if let upgradeError {
-                            Text(upgradeError)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.top, 2)
+                    Text(isPaidPlan
+                        ? "Paid storage plan active. Manage it at audiobookphile.app."
+                        : "The free plan includes 1 GB of storage. More space is available at audiobookphile.app.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 } else if failed {
                     Text("Storage usage is unavailable right now.")
                         .font(.caption)
@@ -79,20 +71,6 @@ struct SettingsStorageSection: View {
             } catch {
                 failed = true
             }
-        }
-    }
-
-    private func startCheckout() async {
-        upgrading = true
-        upgradeError = nil
-        defer { upgrading = false }
-        do {
-            let checkout = try await AudiobookphileAPI.shared.createBillingCheckout()
-            if let url = URL(string: checkout.url) {
-                openURL(url)
-            }
-        } catch {
-            upgradeError = "Billing is not configured"
         }
     }
 

@@ -220,20 +220,18 @@ public class BookDetailViewModel {
     }
 
     public func shareURL(for book: Book, withTimestamp: Bool = false) -> String {
-        let serverUrl = AppState.shared.serverURL.isEmpty ? "https://audiobookphile.app" : AppState.shared.serverURL
-        let cleanServer = serverUrl.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let base = "\(cleanServer)/library/\(book.libraryId ?? "default")/item/\(book.id)"
-        if withTimestamp, let progress = detailedBook?.userMediaProgress?.currentTime, progress > 0 {
-            return "\(base)?t=\(Int(progress))"
-        }
-        return base
+        let timestamp = withTimestamp ? detailedBook?.userMediaProgress?.currentTime : nil
+        return BookShareLink.url(
+            serverURL: AppState.shared.serverURL,
+            libraryId: book.libraryId,
+            itemId: book.id,
+            timestamp: timestamp
+        )
     }
 
     public func copyShareLink(for book: Book, withTimestamp: Bool = false) {
         let url = shareURL(for: book, withTimestamp: withTimestamp)
-        #if !SKIP && os(iOS)
-        UIPasteboard.general.string = url
-        #endif
+        BookShareLink.copyToClipboard(url)
         hasCopiedShareLink = true
         DesignTokens.Haptics.success()
         Task {
