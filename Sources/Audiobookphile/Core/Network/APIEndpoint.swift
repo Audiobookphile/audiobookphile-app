@@ -36,7 +36,7 @@ public enum APIEndpoint {
     case getMe
     case getMyStorage
     case billingCheckout
-    // Auto-release probe: any source change on main ships a TestFlight build.
+    // Auto-release probe: any source change on main ships a TestFlight build (testflight-auto).
     case getSimilarItems(itemId: String)
     case getSearchHistory
     case authInvite
