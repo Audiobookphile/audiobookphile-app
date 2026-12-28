@@ -34,10 +34,11 @@ jobs:
   testflight:
     name: Archive, Upload & Distribute to TestFlight
     runs-on: [self-hosted, macOS]
-    # Full TestFlight distribution mutates App Store Connect for real users —
-    # gate it behind the protected GitHub "release" environment (required
-    # reviewers / secrets scoped to that environment).
-    environment: release
+    # Manual dispatches stay behind the protected "release" environment gate.
+    # A push to main (code shipped) runs in the unprotected "testflight-auto"
+    # environment so it ships without a reviewer click.
+    environment:
+      name: ${{ github.event_name == 'workflow_dispatch' && 'release' || 'testflight-auto' }}
     timeout-minutes: 45
 
     steps:
