@@ -9,6 +9,15 @@ permissions:
 # build to App Store Connect, waits for it to process, and adds it to
 # TestFlight. It never submits for App Store review.
 on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'Sources/**'
+      - 'Darwin/**'
+      - 'Package.swift'
+      - 'Package.resolved'
+      - 'VERSION'
+      - 'assets/**'
   workflow_dispatch:
     inputs:
       whats_new:
