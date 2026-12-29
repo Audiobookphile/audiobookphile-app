@@ -49,9 +49,12 @@ struct SettingsStorageSection: View {
                             .foregroundStyle(.secondary)
                     }
 
+                    // Informational only: no price, no purchase button and no
+                    // external link, so the binary stays clear of Guideline
+                    // 3.1.1 (paid plans are sold on the website only).
                     Text(isPaidPlan
-                        ? "Paid storage plan active. Manage it at audiobookphile.app."
-                        : "The free plan includes 1 GB of storage. More space is available at audiobookphile.app.")
+                        ? "Paid storage plan active."
+                        : "The free plan includes 1 GB of storage.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else if failed {
