@@ -75,6 +75,26 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
     /// Timestamp when playback was paused, used for smart rewind calculation.
     var lastPausedAt: Date?
 
+    /// UserDefaults key for the pause timestamp. A pause is remembered across
+    /// app launches (and long car sittings) so resuming hours later still
+    /// triggers the smart rewind and the resume banner.
+    static let lastPausedAtKey = "abp_lastPausedAt"
+
+    /// Store the pause timestamp so it survives a relaunch; `nil` clears it.
+    func persistPauseTimestamp(_ date: Date?) {
+        if let date {
+            UserDefaults.standard.set(date.timeIntervalSince1970, forKey: Self.lastPausedAtKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.lastPausedAtKey)
+        }
+    }
+
+    /// The persisted pause timestamp, when one exists.
+    func persistedPauseTimestamp() -> Date? {
+        let stored = UserDefaults.standard.double(forKey: Self.lastPausedAtKey)
+        return stored > 0 ? Date(timeIntervalSince1970: stored) : nil
+    }
+
     /// Monotonic id of the newest play request. A session that comes back after
     /// a newer play request was issued is stale and must not replace the book
     /// the user actually chose.

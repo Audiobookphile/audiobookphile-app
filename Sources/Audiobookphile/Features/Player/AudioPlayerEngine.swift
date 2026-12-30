@@ -252,6 +252,20 @@ public class AudioPlayerEngine {
     }
     #endif
 
+    /// Re-takes audio focus for playback. Called on every play so that after
+    /// Apple Music / Spotify / another app has claimed the session we interrupt
+    /// it and own the output (the `.playback` category is non-mixable, so
+    /// activating it stops the other app's audio).
+    public func ensureAudioSessionActive() {
+        #if os(iOS)
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+        } catch {
+            logger.error("Could not activate audio session for playback: \(error)")
+        }
+        #endif
+    }
+
     public func reconfigureAudioSession() {
         #if os(iOS)
         do {
