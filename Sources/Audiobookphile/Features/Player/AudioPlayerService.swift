@@ -78,7 +78,7 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
     /// UserDefaults key for the pause timestamp. A pause is remembered across
     /// app launches (and long car sittings) so resuming hours later still
     /// triggers the smart rewind and the resume banner.
-    static let lastPausedAtKey = "abp_lastPausedAt"
+    nonisolated static let lastPausedAtKey = "abp_lastPausedAt"
 
     /// Store the pause timestamp so it survives a relaunch; `nil` clears it.
     func persistPauseTimestamp(_ date: Date?) {
