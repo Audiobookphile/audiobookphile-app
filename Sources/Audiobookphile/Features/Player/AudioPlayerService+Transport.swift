@@ -17,6 +17,10 @@ import WidgetKit
 extension AudioPlayerService {
     public func play() {
         guard session != nil else { return }
+        // Seize audio focus before starting: after another app (Music, Spotify,
+        // CarPlay) has taken the session, activating playback here interrupts it
+        // instead of leaving our audio muted behind the other app.
+        engine.ensureAudioSessionActive()
         applySmartRewindIfNeeded()
         isPlayRequested = true
         isExplicitlyPaused = false
@@ -34,8 +38,11 @@ extension AudioPlayerService {
     /// - >= 30 mins: user-configured smartRewindSeconds (default 20s)
     /// - >= 2 mins: 10s
     private func applySmartRewindIfNeeded() {
-        guard let pausedAt = lastPausedAt else { return }
+        // The pause timestamp is persisted, so a pause that spans an app
+        // relaunch (or a long car sitting) still applies the rewind.
+        guard let pausedAt = lastPausedAt ?? persistedPauseTimestamp() else { return }
         lastPausedAt = nil
+        persistPauseTimestamp(nil)
 
         guard AppState.shared.settings.smartRewindEnabled else { return }
 
@@ -93,6 +100,7 @@ extension AudioPlayerService {
 
     public func pause() {
         lastPausedAt = Date()
+        persistPauseTimestamp(lastPausedAt)
         isPlayRequested = false
         isExplicitlyPaused = true
         isPlaying = false

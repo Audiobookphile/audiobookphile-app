@@ -134,6 +134,7 @@ extension AudioPlayerService {
         self.playbackError = nil
         self.retryCount = 0
         self.lastPausedAt = nil
+        self.persistPauseTimestamp(nil)
 
         Task {
             let fetched = await bookmarkManager.fetchBookmarks(libraryItemId: session.libraryItemId)
