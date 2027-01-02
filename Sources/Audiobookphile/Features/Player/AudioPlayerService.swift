@@ -95,6 +95,61 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         return stored > 0 ? Date(timeIntervalSince1970: stored) : nil
     }
 
+    /// Persists the current session metadata and position synchronously so a
+    /// long pause (or OS termination between drives) can restore Now Playing
+    /// and resume seamlessly on the next Play command.
+    func persistLastPlayedSnapshot(pausedAt: Date? = nil) {
+        guard let session = session else { return }
+        let snapshot = LastPlayedSnapshot(
+            libraryItemId: session.libraryItemId,
+            episodeId: session.episodeId,
+            title: session.displayTitle,
+            author: session.displayAuthor,
+            currentTime: currentTime,
+            duration: duration > 0 ? duration : session.duration,
+            playbackRate: playbackRate > 0 ? playbackRate : 1.0,
+            pausedAt: pausedAt ?? lastPausedAt ?? persistedPauseTimestamp()
+        )
+        LastPlayedSnapshot.save(snapshot)
+    }
+
+    /// Registers remote command targets immediately so Bluetooth / Tesla
+    /// steering-wheel Play commands route to Audiobookphile even before a
+    /// session is actively loaded after a relaunch.
+    func registerRemoteCommands() {
+        #if !SKIP && !os(Android)
+        nowPlayingManager.setupRemoteCommandCenter(
+            handlers: .init(
+                onPlay: { [weak self] in self?.handleRemotePlayCommand() },
+                onPause: { [weak self] in self?.pause() },
+                onTogglePlayPause: { [weak self] in self?.handleRemoteTogglePlayPause() },
+                onSkipForward: { [weak self] interval in self?.skipForward(Int(interval)) },
+                onSkipBackward: { [weak self] interval in self?.skipBackward(Int(interval)) },
+                onSeek: { [weak self] time in self?.seek(to: time) }
+            )
+        )
+        #endif
+    }
+
+    /// Restores the last paused book's Now Playing card on launch so the lock
+    /// screen and car head unit keep Audiobookphile as the active paused app.
+    private func restoreNowPlayingSnapshotOnLaunch() {
+        #if !SKIP && !os(Android)
+        guard let snapshot = LastPlayedSnapshot.load() else { return }
+        if lastPausedAt == nil {
+            lastPausedAt = snapshot.pausedAt ?? persistedPauseTimestamp()
+        }
+        nowPlayingManager.setupNowPlayingInfo(
+            title: snapshot.title,
+            author: snapshot.author,
+            duration: snapshot.duration,
+            currentTime: snapshot.currentTime,
+            playbackRate: snapshot.playbackRate,
+            isPlaying: false
+        )
+        #endif
+    }
+
     /// Monotonic id of the newest play request. A session that comes back after
     /// a newer play request was issued is stale and must not replace the book
     /// the user actually chose.
@@ -159,6 +214,7 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
             // Load-bearing hop: the NotificationCenter block is nonisolated;
             // this Task is the bridge back to the @MainActor service.
             Task { @MainActor in
+                self?.persistLastPlayedSnapshot()
                 self?.syncManager.syncProgressImmediately(getSessionData: { [weak self] in
                     return (self?.session, self?.currentTime ?? 0, self?.duration ?? 0)
                 }, onSyncComplete: { [weak self] in
@@ -172,6 +228,7 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
             // Load-bearing hop: the NotificationCenter block is nonisolated;
             // this Task is the bridge back to the @MainActor service.
             Task { @MainActor in
+                self?.persistLastPlayedSnapshot()
                 self?.syncManager.syncProgressImmediately(getSessionData: { [weak self] in
                     return (self?.session, self?.currentTime ?? 0, self?.duration ?? 0)
                 }, onSyncComplete: { [weak self] in
@@ -182,6 +239,8 @@ public class AudioPlayerService: AudioPlayerServiceProtocol {
         #endif
 
         setupEngineCallbacks()
+        registerRemoteCommands()
+        restoreNowPlayingSnapshotOnLaunch()
     }
     
     private func setupEngineCallbacks() {

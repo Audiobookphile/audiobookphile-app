@@ -252,18 +252,12 @@ public class AudioPlayerEngine {
     }
     #endif
 
-    /// Re-takes audio focus for playback. Called on every play so that after
-    /// Apple Music / Spotify / another app has claimed the session we interrupt
-    /// it and own the output (the `.playback` category is non-mixable, so
-    /// activating it stops the other app's audio).
+    /// Re-takes exclusive audio focus for playback. Always configures the
+    /// non-mixable `.playback` category before activating so that after Apple
+    /// Music / Spotify / another app has claimed the session we interrupt it
+    /// and own the Bluetooth/CarPlay output.
     public func ensureAudioSessionActive() {
-        #if os(iOS)
-        do {
-            try AVAudioSession.sharedInstance().setActive(true)
-        } catch {
-            logger.error("Could not activate audio session for playback: \(error)")
-        }
-        #endif
+        reconfigureAudioSession()
     }
 
     public func reconfigureAudioSession() {
@@ -282,7 +276,7 @@ public class AudioPlayerEngine {
                 try? audioSession.setPreferredIOBufferDuration(0.005)
             }
 
-            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+            try audioSession.setActive(true)
             logger.info("AVAudioSession configured: mode=\(mode == .spokenAudio ? "spokenAudio" : "default"), highRes=\(AppState.shared.settings.highResAudioEnabled).")
         } catch {
             logger.error("Failed to configure AVAudioSession: \(error)")
