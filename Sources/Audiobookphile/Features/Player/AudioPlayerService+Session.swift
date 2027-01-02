@@ -32,6 +32,8 @@ extension AudioPlayerService {
             // resurrect a book the user dismissed.
             UserDefaults.standard.removeObject(forKey: LastPlayedKeys.libraryItemId)
             UserDefaults.standard.removeObject(forKey: LastPlayedKeys.episodeId)
+            LastPlayedSnapshot.clear()
+            persistPauseTimestamp(nil)
         }
     }
 
@@ -168,19 +170,15 @@ extension AudioPlayerService {
         nowPlayingManager.setupNowPlayingInfo(
             title: session.displayTitle,
             author: session.displayAuthor,
-            duration: session.duration,
+            duration: self.duration > 0 ? self.duration : session.duration,
             currentTime: currentTime,
-            playbackRate: playbackRate
+            playbackRate: playbackRate,
+            isPlaying: true
         )
-        nowPlayingManager.setupRemoteCommandCenter(
-            onPlay: { [weak self] in self?.play() },
-            onPause: { [weak self] in self?.pause() },
-            onSkipForward: { [weak self] interval in self?.skipForward(Int(interval)) },
-            onSkipBackward: { [weak self] interval in self?.skipBackward(Int(interval)) },
-            onSeek: { [weak self] time in self?.seek(to: time) }
-        )
+        registerRemoteCommands()
         loadQueue(from: trackInfo.index, seekTimeWithinTrack: trackInfo.offset, autoPlay: true)
         #endif
+        persistLastPlayedSnapshot(pausedAt: nil)
         self.isPlayRequested = true
         self.isExplicitlyPaused = false
         self.isPlaying = true

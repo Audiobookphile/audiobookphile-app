@@ -14,6 +14,7 @@ final class AudioPauseMemoryTests: XCTestCase {
 
     override func tearDown() {
         UserDefaults.standard.removeObject(forKey: AudioPlayerService.lastPausedAtKey)
+        LastPlayedSnapshot.clear()
         super.tearDown()
     }
 
@@ -38,5 +39,41 @@ final class AudioPauseMemoryTests: XCTestCase {
     func testNoPauseRecordedReturnsNil() {
         UserDefaults.standard.removeObject(forKey: AudioPlayerService.lastPausedAtKey)
         XCTAssertNil(AudioPlayerService.shared.persistedPauseTimestamp())
+    }
+
+    func testLastPlayedSnapshotRoundTripsThroughUserDefaults() {
+        let pausedAt = Date(timeIntervalSince1970: 1_750_000_000)
+        let snapshot = LastPlayedSnapshot(
+            libraryItemId: "book-123",
+            episodeId: "ep-4",
+            title: "The Time Machine",
+            author: "H. G. Wells",
+            currentTime: 432.5,
+            duration: 12_000.0,
+            playbackRate: 1.25,
+            pausedAt: pausedAt
+        )
+
+        LastPlayedSnapshot.save(snapshot)
+
+        let restored = LastPlayedSnapshot.load()
+        XCTAssertEqual(restored, snapshot)
+    }
+
+    func testClearingLastPlayedSnapshotRemovesIt() {
+        let snapshot = LastPlayedSnapshot(
+            libraryItemId: "book-456",
+            episodeId: nil,
+            title: "Frankenstein",
+            author: "Mary Shelley",
+            currentTime: 90.0,
+            duration: 28_000.0,
+            playbackRate: 1.0,
+            pausedAt: Date()
+        )
+        LastPlayedSnapshot.save(snapshot)
+        LastPlayedSnapshot.clear()
+
+        XCTAssertNil(LastPlayedSnapshot.load())
     }
 }

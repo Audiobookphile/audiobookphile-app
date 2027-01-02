@@ -17,20 +17,68 @@ import WidgetKit
 extension AudioPlayerService {
     public func play() {
         guard session != nil else { return }
-        // Seize audio focus before starting: after another app (Music, Spotify,
-        // CarPlay) has taken the session, activating playback here interrupts it
-        // instead of leaving our audio muted behind the other app.
-        engine.ensureAudioSessionActive()
+        // Configure the non-mixable `.playback` session and seize audio focus
+        // before starting so Apple Music / Spotify / CarPlay are interrupted.
         applySmartRewindIfNeeded()
         isPlayRequested = true
         isExplicitlyPaused = false
         isPlaying = true
         engine.play(rate: playbackRate)
+        persistLastPlayedSnapshot(pausedAt: nil)
         TelemetryService.shared.captureBreadcrumb("playback resumed", level: .info, tags: ["area": "player"])
         #if !SKIP && !os(Android)
         nowPlayingManager.updateNowPlaying(rate: playbackRate, elapsedTime: currentTime)
         #endif
         syncWidgetState()
+    }
+
+    /// Handles a Play command coming from Bluetooth / Tesla steering wheel /
+    /// Lock Screen. If the app was relaunched after a long pause and no
+    /// session is loaded in memory, restores the persisted last-played book
+    /// and seizes audio focus immediately.
+    func handleRemotePlayCommand() {
+        if session != nil {
+            play()
+            return
+        }
+        guard playRequestsInFlight == 0 else { return }
+        let snapshot = LastPlayedSnapshot.load()
+        guard let libraryItemId = snapshot?.libraryItemId ?? UserDefaults.standard.string(forKey: LastPlayedKeys.libraryItemId) else {
+            return
+        }
+        let episodeId = snapshot?.episodeId ?? UserDefaults.standard.string(forKey: LastPlayedKeys.episodeId)
+        logger.info("Remote Play received with no loaded session — restoring last played book \(libraryItemId)")
+        engine.ensureAudioSessionActive()
+        Task {
+            guard self.session == nil else {
+                self.play()
+                return
+            }
+            do {
+                guard let restored = try await self.requestSessionForPlayback(
+                    libraryItemId: libraryItemId,
+                    episodeId: episodeId
+                ) else { return }
+                // If we paused offline in a garage and the server position lags
+                // behind our local snapshot, honor the local paused position.
+                if let snapshot, snapshot.libraryItemId == restored.libraryItemId,
+                   snapshot.currentTime > restored.currentTime + 1.0,
+                   restored.duration <= 0 || snapshot.currentTime < restored.duration {
+                    UserDefaults.standard.set(snapshot.currentTime, forKey: "pendingSeekTime-\(restored.id)")
+                }
+                self.startPlayback(session: restored)
+            } catch {
+                self.logger.error("Failed to restore last played book on remote Play: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    func handleRemoteTogglePlayPause() {
+        if isPlaying {
+            pause()
+        } else {
+            handleRemotePlayCommand()
+        }
     }
 
     /// Rewinds audio progressively on resume if enabled and elapsed pause time warrants it:
@@ -99,12 +147,14 @@ extension AudioPlayerService {
     }
 
     public func pause() {
-        lastPausedAt = Date()
-        persistPauseTimestamp(lastPausedAt)
+        let now = Date()
+        lastPausedAt = now
+        persistPauseTimestamp(now)
         isPlayRequested = false
         isExplicitlyPaused = true
         isPlaying = false
         engine.pause()
+        persistLastPlayedSnapshot(pausedAt: now)
         TelemetryService.shared.captureBreadcrumb("playback paused", level: .info, tags: ["area": "player"])
         #if !SKIP && !os(Android)
         nowPlayingManager.updateNowPlaying(rate: 0.0, elapsedTime: currentTime)
